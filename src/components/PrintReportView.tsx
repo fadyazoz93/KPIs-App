@@ -1,0 +1,1286 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Calendar,
+  CalendarRange,
+  Eye,
+  FileText,
+  Layers,
+  LayoutGrid,
+  Printer,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { ARABIC_MONTHS } from '../data/seedData';
+import {
+  ChartVisualType,
+  KpiDefinition,
+  MonthlyRecordsMap,
+  OrganizationSettings,
+  PrintHandoffConfig,
+  PrintOrientation,
+} from '../types/kpi';
+import {
+  computeKpiStats,
+  computeOverallPerformanceAverage,
+  computePeriodOverallAverage,
+  formatNumber,
+  formatPeriodKey,
+  formatPeriodLabel,
+  generatePeriodRange,
+  getAllAvailablePeriods,
+  getPreviousPeriod,
+  parsePeriodKey,
+  SERIES_PALETTE,
+} from '../utils/kpiHelpers';
+import { DriveLogoImage } from './DriveLogoImage';
+import {
+  MultiKpiChart,
+  SingleKpiChart,
+  SingleMonthComparisonChart,
+} from './KpiChart';
+import { AnimatedCheckToggle } from './MedicalIcons';
+
+interface PrintReportViewProps {
+  kpis: KpiDefinition[];
+  records: MonthlyRecordsMap;
+  organization: OrganizationSettings;
+  handoffConfig: PrintHandoffConfig | null;
+  embedded?: boolean;
+}
+
+type PrintTimeScope = 'single_month' | 'date_range';
+type PrintKpiScope = 'single_kpi' | 'multiple_kpis';
+
+export const PrintReportView: React.FC<PrintReportViewProps> = ({
+  kpis,
+  records,
+  organization,
+  handoffConfig,
+  embedded = false,
+}) => {
+  const availablePeriods = useMemo(() => getAllAvailablePeriods(records), [records]);
+  const latestPeriod = availablePeriods[availablePeriods.length - 1] || '2026-11';
+  const defaultStart =
+    availablePeriods.length >= 6
+      ? availablePeriods[availablePeriods.length - 6]
+      : availablePeriods[0] || '2026-01';
+
+  // Scope states: Single Month vs Date Range, Single KPI vs Multiple KPIs
+  const [timeScope, setTimeScope] = useState<PrintTimeScope>(() => {
+    if (handoffConfig && handoffConfig.startPeriod === handoffConfig.endPeriod) {
+      return 'single_month';
+    }
+    return 'date_range';
+  });
+
+  const [kpiScope, setKpiScope] = useState<PrintKpiScope>(() => {
+    if (handoffConfig?.selectedKpiIds?.length === 1) {
+      return 'single_kpi';
+    }
+    return 'multiple_kpis';
+  });
+
+  const [singleKpiId, setSingleKpiId] = useState<string>(() => {
+    if (handoffConfig?.selectedKpiIds?.[0]) return handoffConfig.selectedKpiIds[0];
+    return kpis[0]?.id || '';
+  });
+
+  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    handoffConfig?.selectedKpiIds?.length
+      ? handoffConfig.selectedKpiIds
+      : kpis.map((k) => k.id)
+  );
+
+  const [singlePeriod, setSinglePeriod] = useState<string>(
+    handoffConfig?.endPeriod || latestPeriod
+  );
+  const [startPeriod, setStartPeriod] = useState<string>(
+    handoffConfig?.startPeriod || defaultStart
+  );
+  const [endPeriod, setEndPeriod] = useState<string>(
+    handoffConfig?.endPeriod || latestPeriod
+  );
+  const [chartType, setChartType] = useState<ChartVisualType>(
+    handoffConfig?.chartType || 'line'
+  );
+  const [orientation, setOrientation] = useState<PrintOrientation>('portrait');
+  const [reportTitle, setReportTitle] = useState<string>(
+    organization.reportTitleDefault || 'تقارير متابعة مؤشرات الأداء'
+  );
+  const [showDefinition, setShowDefinition] = useState(true);
+  const [showDataTable, setShowDataTable] = useState(true);
+  const [showSignatures, setShowSignatures] = useState(true);
+
+  // Full Print Preview Mode state
+  const [isPreviewMode, setIsPreviewMode] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState<number>(100);
+
+  useEffect(() => {
+    setReportTitle(organization.reportTitleDefault || 'تقارير متابعة مؤشرات الأداء');
+  }, [organization.reportTitleDefault]);
+
+  useEffect(() => {
+    if (!handoffConfig) return;
+    const isSingleMonth = handoffConfig.startPeriod === handoffConfig.endPeriod;
+    setTimeScope(isSingleMonth ? 'single_month' : 'date_range');
+    if (isSingleMonth) {
+      setSinglePeriod(handoffConfig.endPeriod);
+    } else {
+      setStartPeriod(handoffConfig.startPeriod);
+      setEndPeriod(handoffConfig.endPeriod);
+    }
+    if (handoffConfig.selectedKpiIds?.length === 1) {
+      setKpiScope('single_kpi');
+      setSingleKpiId(handoffConfig.selectedKpiIds[0]);
+      setSelectedIds(handoffConfig.selectedKpiIds);
+    } else if (handoffConfig.selectedKpiIds?.length > 1) {
+      setKpiScope('multiple_kpis');
+      setSelectedIds(handoffConfig.selectedKpiIds);
+    }
+    if (handoffConfig.chartType) {
+      setChartType(handoffConfig.chartType);
+    }
+  }, [handoffConfig]);
+
+  const years = useMemo(() => {
+    const set = new Set<number>([2024, 2025, 2026, 2027]);
+    availablePeriods.forEach((p) => set.add(parsePeriodKey(p).year));
+    return Array.from(set).sort((a, b) => b - a);
+  }, [availablePeriods]);
+
+  const selectedKpis = useMemo(() => {
+    if (kpiScope === 'single_kpi') {
+      const found = kpis.find((k) => k.id === singleKpiId) || kpis[0];
+      return found ? [found] : [];
+    }
+    return kpis.filter((k) => selectedIds.includes(k.id));
+  }, [kpis, kpiScope, singleKpiId, selectedIds]);
+
+  const periods = useMemo(() => {
+    if (timeScope === 'single_month') {
+      return [singlePeriod];
+    }
+    return generatePeriodRange(startPeriod, endPeriod);
+  }, [timeScope, singlePeriod, startPeriod, endPeriod]);
+
+  // Whenever more than 1 KPI is selected, unify them into ONE table + ONE chart on ONE single page
+  const isUnifiedMultiPage = selectedKpis.length > 1;
+
+  const overallPerformanceAvg = useMemo(
+    () => computeOverallPerformanceAverage(selectedKpis, periods, records),
+    [selectedKpis, periods, records]
+  );
+
+  const pages = useMemo(() => {
+    if (selectedKpis.length === 0) return [];
+    return [selectedKpis];
+  }, [selectedKpis]);
+
+  const toggleKpi = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  // Quick 1-click preset selectors matching the 4 user workflows
+  const applyQuickReportPreset = (
+    preset: 'single_month_all' | 'single_kpi' | 'multi_single_month' | 'multi_date_range'
+  ) => {
+    if (preset === 'single_month_all') {
+      setTimeScope('single_month');
+      setKpiScope('multiple_kpis');
+      setSelectedIds(kpis.map((k) => k.id));
+    } else if (preset === 'single_kpi') {
+      setKpiScope('single_kpi');
+      if (!singleKpiId && kpis[0]) setSingleKpiId(kpis[0].id);
+    } else if (preset === 'multi_single_month') {
+      setTimeScope('single_month');
+      setKpiScope('multiple_kpis');
+      if (selectedIds.length < 2) setSelectedIds(kpis.slice(0, 4).map((k) => k.id));
+    } else if (preset === 'multi_date_range') {
+      setTimeScope('date_range');
+      setKpiScope('multiple_kpis');
+      if (selectedIds.length < 2) setSelectedIds(kpis.slice(0, 4).map((k) => k.id));
+    }
+  };
+
+  const todayFormatted = new Intl.DateTimeFormat('ar-EG', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(new Date());
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  const renderPeriodSelect = (
+    value: string,
+    onChange: (val: string) => void,
+    label: string
+  ) => {
+    const { year, month } = parsePeriodKey(value);
+    return (
+      <div className="flex items-center gap-1.5">
+        <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">{label}:</span>
+        <select
+          value={month}
+          onChange={(e) => onChange(formatPeriodKey(year, Number(e.target.value)))}
+          className="min-h-[38px] bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:outline-none focus:border-[#0D9488]"
+        >
+          {ARABIC_MONTHS.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={year}
+          onChange={(e) => onChange(formatPeriodKey(Number(e.target.value), month))}
+          className="min-h-[38px] bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-num font-semibold text-slate-900 focus:outline-none focus:border-[#0D9488]"
+        >
+          {years.map((y) => (
+            <option key={y} value={y}>
+              {y}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  };
+
+  const sheetMaxWidthClass =
+    orientation === 'landscape' ? 'max-w-[1120px]' : 'max-w-[820px]';
+
+  const periodHeaderText =
+    timeScope === 'single_month'
+      ? formatPeriodLabel(periods[0])
+      : `${formatPeriodLabel(periods[0], true)} — ${formatPeriodLabel(periods[periods.length - 1], true)}`;
+
+  return (
+    <div className="space-y-5">
+      {/* Dynamic @page orientation for crisp A4 printing */}
+      <style>{`@media print { @page { size: A4 ${orientation}; margin: 10mm; } }`}</style>
+
+      {/* Focused Print Preview Bar (when user activates Full Preview before printing) */}
+      {isPreviewMode ? (
+        <div className="no-print clinical-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sticky top-16 lg:top-[72px] z-20 border-[#0D9488]/30 shadow-md">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setIsPreviewMode(false);
+                setPreviewZoom(100);
+              }}
+              className="touch-target inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>تعديل إعدادات التقرير</span>
+            </button>
+
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                معاينة قبل الطباعة — {periodHeaderText}
+              </div>
+              <div className="text-[11px] text-slate-500 font-num">
+                {selectedKpis.length} مؤشر · {pages.length} صفحة ({orientation === 'portrait' ? 'عمودي' : 'أفقي'})
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2">
+            {/* Zoom Controls */}
+            <div className="hidden sm:flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
+              <button
+                type="button"
+                onClick={() => setPreviewZoom((z) => Math.max(70, z - 15))}
+                aria-label="تصغير المعاينة"
+                className="p-1.5 text-slate-600 hover:text-slate-900 rounded-lg"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <span className="font-num text-xs font-semibold text-slate-700 px-1.5 min-w-[44px] text-center">
+                {previewZoom}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewZoom((z) => Math.min(115, z + 15))}
+                aria-label="تكبير المعاينة"
+                className="p-1.5 text-slate-600 hover:text-slate-900 rounded-lg"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handlePrint}
+              disabled={selectedKpis.length === 0}
+              className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#0D9488] text-white text-sm font-semibold rounded-xl hover:bg-[#0F766E] disabled:opacity-50 transition-colors whitespace-nowrap shadow-xs"
+            >
+              <Printer className="w-4 h-4" />
+              <span>طباعة الآن / حفظ PDF</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Screen-only Configuration Studio */
+        <div className="no-print space-y-4">
+          {!embedded ? (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-1">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                  إعداد ومعاينة التقارير للطباعة
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                  اختر طباعة شهر واحد أو مؤشر واحد أو عدة مؤشرات خلال شهر أو فترة زمنية، ثم عاين التقرير قبل الطباعة
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPreviewMode(true);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  disabled={selectedKpis.length === 0}
+                  className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-sky-50 text-[#0284C7] border border-sky-200 text-xs sm:text-sm font-semibold rounded-xl hover:bg-sky-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  <Eye className="w-4 h-4" />
+                  <span>معاينة قبل الطباعة</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  disabled={selectedKpis.length === 0}
+                  className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#0D9488] text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 shadow-2xs"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>طباعة ({pages.length} صفحة)</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 px-1">
+              <p className="text-xs sm:text-sm text-slate-600">
+                اختر طباعة شهر واحد أو مؤشر واحد أو عدة مؤشرات، ثم اضغط <strong className="text-slate-900">معاينة قبل الطباعة</strong> أو <strong className="text-slate-900">طباعة</strong>
+              </p>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPreviewMode(true);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  disabled={selectedKpis.length === 0}
+                  className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 bg-sky-50 text-[#0284C7] border border-sky-200 text-xs font-semibold rounded-xl hover:bg-sky-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  <Eye className="w-4 h-4" />
+                  <span>معاينة كاملة قبل الطباعة</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  disabled={selectedKpis.length === 0}
+                  className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#0D9488] text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 shadow-2xs"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>طباعة ({pages.length} صفحة)</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 4 Quick Report Scope Presets */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => applyQuickReportPreset('single_month_all')}
+              className={`clinical-card p-3.5 text-right transition-all flex items-start gap-2.5 ${
+                timeScope === 'single_month' &&
+                kpiScope === 'multiple_kpis' &&
+                selectedIds.length === kpis.length
+                  ? 'border-[#0D9488] bg-teal-50/50 ring-1 ring-[#0D9488]/30'
+                  : 'hover:border-slate-300'
+              }`}
+            >
+              <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-teal-50 text-[#0D9488] shrink-0">
+                <Calendar className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900">تقرير شهر واحد</div>
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  جميع المؤشرات في جدول ورسم واحد
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => applyQuickReportPreset('single_kpi')}
+              className={`clinical-card p-3.5 text-right transition-all flex items-start gap-2.5 ${
+                kpiScope === 'single_kpi'
+                  ? 'border-[#0D9488] bg-teal-50/50 ring-1 ring-[#0D9488]/30'
+                  : 'hover:border-slate-300'
+              }`}
+            >
+              <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-sky-50 text-[#0284C7] shrink-0">
+                <FileText className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900">تقرير مؤشر واحد</div>
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  تقرير تفصيلي لمؤشر محدد
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => applyQuickReportPreset('multi_single_month')}
+              className={`clinical-card p-3.5 text-right transition-all flex items-start gap-2.5 ${
+                timeScope === 'single_month' &&
+                kpiScope === 'multiple_kpis' &&
+                selectedIds.length !== kpis.length
+                  ? 'border-[#0D9488] bg-teal-50/50 ring-1 ring-[#0D9488]/30'
+                  : 'hover:border-slate-300'
+              }`}
+            >
+              <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-amber-50 text-[#F59E0B] shrink-0">
+                <Layers className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900">عدة مؤشرات — شهر</div>
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  جدول واحد ورسم واحد في صفحة واحدة
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => applyQuickReportPreset('multi_date_range')}
+              className={`clinical-card p-3.5 text-right transition-all flex items-start gap-2.5 ${
+                timeScope === 'date_range' && kpiScope === 'multiple_kpis'
+                  ? 'border-[#0D9488] bg-teal-50/50 ring-1 ring-[#0D9488]/30'
+                  : 'hover:border-slate-300'
+              }`}
+            >
+              <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-emerald-50 text-[#10B981] shrink-0">
+                <CalendarRange className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900">عدة مؤشرات — فترة</div>
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  جدول موحد ورسم موحد في صفحة واحدة
+                </div>
+              </div>
+            </button>
+          </div>
+
+          <div className="clinical-card p-4 sm:p-5 space-y-5">
+            {/* Row 1: Time Scope & KPI Scope Toggles */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-4 border-b border-slate-100">
+              {/* Time Scope */}
+              <div className="lg:col-span-6 space-y-2.5">
+                <div className="text-xs font-bold text-slate-700">1. نطاق الفترة الزمنية:</div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setTimeScope('single_month')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        timeScope === 'single_month'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      شهر واحد
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTimeScope('date_range')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        timeScope === 'date_range'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      فترة زمنية (من – إلى)
+                    </button>
+                  </div>
+
+                  {timeScope === 'single_month' ? (
+                    renderPeriodSelect(singlePeriod, setSinglePeriod, 'الشهر')
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {renderPeriodSelect(startPeriod, setStartPeriod, 'من')}
+                      {renderPeriodSelect(endPeriod, setEndPeriod, 'إلى')}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* KPI Scope */}
+              <div className="lg:col-span-6 space-y-2.5">
+                <div className="text-xs font-bold text-slate-700">2. نطاق المؤشرات:</div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setKpiScope('single_kpi')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        kpiScope === 'single_kpi'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      مؤشر واحد
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKpiScope('multiple_kpis')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        kpiScope === 'multiple_kpis'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      عدة مؤشرات
+                    </button>
+                  </div>
+
+                  {kpiScope === 'single_kpi' && (
+                    <select
+                      value={singleKpiId}
+                      onChange={(e) => setSingleKpiId(e.target.value)}
+                      className="flex-1 min-w-[200px] min-h-[38px] bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#0D9488]"
+                    >
+                      {kpis.map((k) => (
+                        <option key={k.id} value={k.id}>
+                          [{k.policyCode}] {k.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Unified Single-Page Info, Orientation & Chart Type */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-4 border-b border-slate-100">
+              {kpiScope === 'multiple_kpis' && (
+                <div className="lg:col-span-6 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                    <LayoutGrid className="w-3.5 h-3.5 text-[#0D9488] animate-icon-float" />
+                    <span>تخطيط التقرير المتعدد:</span>
+                  </div>
+                  <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-teal-50/70 border border-teal-200/80 text-xs font-semibold text-teal-900">
+                    <span>
+                      {selectedKpis.length > 1
+                        ? `صفحة واحدة موحدة: دمج ${selectedKpis.length} مؤشرات في جدول واحد ورسم بياني واحد`
+                        : 'عند اختيار أكثر من مؤشر يتم وضعهم تلقائياً في جدول واحد ورسم بياني واحد في صفحة واحدة'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div
+                className={`${
+                  kpiScope === 'multiple_kpis' ? 'lg:col-span-3' : 'lg:col-span-6'
+                } space-y-2`}
+              >
+                <div className="text-xs font-semibold text-slate-700">اتجاه الصفحة:</div>
+                <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setOrientation('portrait')}
+                    className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                      orientation === 'portrait'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    عمودي (Portrait)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrientation('landscape')}
+                    className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                      orientation === 'landscape'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    أفقي (Landscape)
+                  </button>
+                </div>
+              </div>
+
+              {timeScope === 'date_range' && (
+                <div
+                  className={`${
+                    kpiScope === 'multiple_kpis' ? 'lg:col-span-3' : 'lg:col-span-6'
+                  } space-y-2`}
+                >
+                  <div className="text-xs font-semibold text-slate-700">نوع الرسم البياني:</div>
+                  <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
+                    {(
+                      [
+                        ['line', 'خطي'],
+                        ['bar', 'أعمدة'],
+                        ['area', 'مساحي'],
+                      ] as [ChartVisualType, string][]
+                    ).map(([type, label]) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setChartType(type)}
+                        className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                          chartType === type
+                            ? 'bg-white text-slate-900 shadow-2xs'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Row 3: Report Title & Display Checkboxes */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+              <div className="lg:col-span-5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  عنوان التقرير المطبوع
+                </label>
+                <input
+                  type="text"
+                  value={reportTitle}
+                  onChange={(e) => setReportTitle(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488]"
+                />
+              </div>
+
+              <div className="lg:col-span-7 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-700 pb-1">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showDefinition}
+                    onChange={(e) => setShowDefinition(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
+                  />
+                  <span>تعريف المؤشر</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showDataTable}
+                    onChange={(e) => setShowDataTable(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
+                  />
+                  <span>جدول القيم</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showSignatures}
+                    onChange={(e) => setShowSignatures(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
+                  />
+                  <span>خانات التوقيعات</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Row 4: Multi-KPI Checklist (shown when multiple_kpis is active) */}
+            {kpiScope === 'multiple_kpis' && (
+              <div className="pt-4 border-t border-slate-100">
+                <div className="flex items-center justify-between mb-2.5">
+                  <span className="text-xs font-semibold text-slate-700">
+                    اختر المؤشرات المطلوب طباعتها ({selectedKpis.length} من {kpis.length}):
+                  </span>
+                  <div className="flex items-center gap-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIds(kpis.map((k) => k.id))}
+                      className="text-[#0D9488] hover:text-[#0F766E] font-semibold"
+                    >
+                      تحديد الكل
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIds([])}
+                      className="text-slate-500 hover:text-slate-800"
+                    >
+                      إلغاء التحديد
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {kpis.map((kpi) => {
+                    const checked = selectedIds.includes(kpi.id);
+                    return (
+                      <button
+                        key={kpi.id}
+                        type="button"
+                        onClick={() => toggleKpi(kpi.id)}
+                        className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-right transition-all duration-250 ease-out ${
+                          checked
+                            ? 'bg-teal-50/60 border-[#0D9488] text-slate-900'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        <AnimatedCheckToggle checked={checked} size="md" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold truncate">{kpi.name}</div>
+                          <div className="text-[11px] text-slate-500 font-mono">
+                            {kpi.policyCode} · {kpi.department}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Live Preview Header Indicator (Screen only, when not in full preview mode) */}
+      {!isPreviewMode && pages.length > 0 && (
+        <div className="no-print flex items-center justify-between px-1">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+            <Eye className="w-4 h-4 text-[#0284C7]" />
+            <span>
+              معاينة حية للتقرير ({pages.length} {pages.length === 1 ? 'صفحة' : 'صفحات'} A4)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setIsPreviewMode(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="text-xs font-semibold text-[#0284C7] hover:underline"
+          >
+            فتح المعاينة الكاملة قبل الطباعة
+          </button>
+        </div>
+      )}
+
+      {/* Live Paginated A4 Print Preview Workspace */}
+      <div className="print-workspace space-y-6 overflow-x-auto pb-2">
+        {pages.length === 0 ? (
+          <div className="no-print bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center text-sm text-slate-500">
+            اختر مؤشراً واحداً على الأقل من القائمة أعلاه لمعاينة صفحات التقرير القابل للطباعة.
+          </div>
+        ) : (
+          <div
+            className="space-y-6 origin-top transition-transform duration-200"
+            style={
+              isPreviewMode && previewZoom !== 100
+                ? { transform: `scale(${previewZoom / 100})` }
+                : undefined
+            }
+          >
+            {pages.map((pageKpis, pageIdx) => (
+              <section
+                key={pageIdx}
+                className={`print-sheet mx-auto bg-white border border-slate-200 shadow-xs rounded-xl p-6 sm:p-8 flex flex-col justify-between ${sheetMaxWidthClass}`}
+                style={{
+                  minHeight: orientation === 'landscape' ? '680px' : '1020px',
+                }}
+              >
+                <div className="space-y-5">
+                  {/* Official Print Sheet Header (Right Logo | Centered Hospital & Unit | Left Logo) */}
+                  <header className="pb-4 border-b-2 border-slate-900 space-y-2.5">
+                    <div className="grid grid-cols-12 items-center gap-3">
+                      {/* Top Right Logo (RTL col 1) */}
+                      <div className="col-span-3 flex items-center justify-start min-h-[56px]">
+                        <DriveLogoImage
+                          rawUrl={organization.rightLogoUrl}
+                          alt="شعار أعلى اليمين"
+                          className="max-h-16 max-w-full object-contain"
+                        />
+                      </div>
+
+                      {/* Center Institutional Titles */}
+                      <div className="col-span-6 text-center space-y-1">
+                        <div className="text-lg font-bold text-slate-900 leading-tight">
+                          {organization.organizationName || 'اسم المستشفى'}
+                        </div>
+                        <div className="text-sm font-semibold text-teal-800 leading-tight">
+                          {organization.departmentHeader || 'وحدة مكافحة العدوى'}
+                        </div>
+                        <h2 className="text-sm font-bold text-slate-800 leading-tight pt-0.5">
+                          {reportTitle || 'تقارير متابعة مؤشرات الأداء'}
+                        </h2>
+                      </div>
+
+                      {/* Top Left Logo (RTL col 3) */}
+                      <div className="col-span-3 flex items-center justify-end min-h-[56px]">
+                        <DriveLogoImage
+                          rawUrl={organization.leftLogoUrl}
+                          alt="شعار أعلى اليسار"
+                          className="max-h-16 max-w-full object-contain"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Period, Overall Average, Date & Page Number Metadata Strip */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-2 border-t border-slate-200">
+                      <div>
+                        <span className="text-slate-400">
+                          {timeScope === 'single_month' ? 'الشهر: ' : 'الفترة: '}
+                        </span>
+                        <span className="font-semibold text-slate-900">{periodHeaderText}</span>
+                      </div>
+                      {isUnifiedMultiPage && overallPerformanceAvg !== null && (
+                        <div>
+                          <span className="text-slate-500">متوسط الأداء العام للمؤشرات: </span>
+                          <span className="font-mono font-bold text-teal-900 tabular-nums">
+                            {formatNumber(overallPerformanceAvg, 1)}%
+                          </span>
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-slate-400">تاريخ الإصدار: </span>
+                        <span className="font-medium text-slate-800">{todayFormatted}</span>
+                      </div>
+                      <div className="font-mono text-slate-500">
+                        صفحة {pageIdx + 1} من {pages.length}
+                      </div>
+                    </div>
+                  </header>
+
+                  {/* ==========================================================
+                      MODE A: UNIFIED SINGLE-PAGE REPORT (> 1 KPI Selected)
+                      All selected KPIs in ONE chart + ONE table on ONE page
+                      ========================================================== */}
+                  {isUnifiedMultiPage ? (
+                    timeScope === 'single_month' ? (
+                      /* Single Month — Multiple KPIs Unified Executive Sheet */
+                      <div className="space-y-4">
+                        <div className="border border-slate-200 rounded-lg p-3.5">
+                          <SingleMonthComparisonChart
+                            kpis={pageKpis}
+                            period={periods[0]}
+                            records={records}
+                            showTargetMarkers={false}
+                            height={orientation === 'landscape' ? 215 : 235}
+                          />
+                        </div>
+
+                        {showDataTable && (
+                          <div className="overflow-hidden border border-slate-200 rounded-lg">
+                            <table className="w-full text-[11px] text-right">
+                              <thead>
+                                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                                  <th className="py-1.5 px-2.5 font-semibold">الكود / المؤشر</th>
+                                  <th className="py-1.5 px-2 font-semibold text-left">النسبة المحققة</th>
+                                  <th className="py-1.5 px-2.5 font-semibold">ملاحظات الشهر</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200">
+                                {pageKpis.map((kpi) => {
+                                  const rec = records[periods[0]]?.[kpi.id];
+                                  const val = rec?.value;
+                                  return (
+                                    <tr key={kpi.id}>
+                                      <td className="py-1.5 px-2.5">
+                                        <span className="font-mono font-semibold text-teal-900 ml-1.5">
+                                          {kpi.policyCode}
+                                        </span>
+                                        <span className="font-medium text-slate-900">
+                                          {kpi.name}
+                                        </span>
+                                      </td>
+                                      <td className="py-1.5 px-2 text-left font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
+                                        {val !== undefined
+                                          ? `${formatNumber(val, 1)}${kpi.unit}`
+                                          : '—'}
+                                      </td>
+                                      <td className="py-1.5 px-2.5 text-slate-600">
+                                        {rec?.note || '—'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                              <tfoot>
+                                <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
+                                  <td className="py-2 px-2.5 font-bold">
+                                    متوسط الأداء العام للمؤشرات
+                                  </td>
+                                  <td className="py-2 px-2 text-left font-mono font-bold tabular-nums text-teal-900 whitespace-nowrap">
+                                    {overallPerformanceAvg !== null
+                                      ? `${formatNumber(overallPerformanceAvg, 1)}%`
+                                      : '—'}
+                                  </td>
+                                  <td className="py-2 px-2.5 text-slate-600 text-[10.5px]">
+                                    متوسط نسب المؤشرات المختارة
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                        )}
+
+                        {showDefinition && (
+                          <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 text-[10.5px]">
+                            {pageKpis.map((kpi) => (
+                              <div key={kpi.id} className="px-2.5 py-1.5">
+                                <span className="font-mono font-bold text-teal-900 ml-1.5">
+                                  {kpi.policyCode}
+                                </span>
+                                <span className="font-semibold text-slate-900">{kpi.name}: </span>
+                                <span className="text-slate-600">{kpi.definition}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      /* Date Range — Combined Multi-KPI Sheet (1 chart + 1 table on 1 page) */
+                      <div className="space-y-4">
+                        <div className="border border-slate-200 rounded-lg p-3.5">
+                          <MultiKpiChart
+                            kpis={pageKpis}
+                            periods={periods}
+                            records={records}
+                            chartType={chartType}
+                            height={orientation === 'landscape' ? 225 : 245}
+                          />
+                        </div>
+
+                        {showDataTable && (
+                          <div className="overflow-hidden border border-slate-200 rounded-lg">
+                            <table className="w-full text-[11px] text-right">
+                              <thead>
+                                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                                  <th className="py-1.5 px-2.5 font-semibold">الكود / المؤشر</th>
+                                  {periods.map((p) => (
+                                    <th key={p} className="py-1.5 px-1.5 font-medium text-center">
+                                      {formatPeriodLabel(p, true)}
+                                    </th>
+                                  ))}
+                                  <th className="py-1.5 px-2 font-semibold text-left bg-slate-200/60">
+                                    المتوسط
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200">
+                                {pageKpis.map((kpi) => {
+                                  const stats = computeKpiStats(kpi, periods, records);
+                                  return (
+                                    <tr key={kpi.id}>
+                                      <td className="py-1.5 px-2.5">
+                                        <span className="font-mono font-semibold text-teal-900 ml-1.5">
+                                          {kpi.policyCode}
+                                        </span>
+                                        <span className="font-medium text-slate-900">
+                                          {kpi.name}
+                                        </span>
+                                      </td>
+                                      {periods.map((p) => {
+                                        const val = records[p]?.[kpi.id]?.value;
+                                        return (
+                                          <td
+                                            key={p}
+                                            className="py-1.5 px-1.5 text-center font-mono tabular-nums text-slate-800"
+                                          >
+                                            {val !== undefined ? formatNumber(val, 1) : '—'}
+                                          </td>
+                                        );
+                                      })}
+                                      <td className="py-1.5 px-2 text-left font-mono font-bold tabular-nums bg-slate-50">
+                                        {stats.average !== null
+                                          ? `${formatNumber(stats.average, 1)}%`
+                                          : '—'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                              <tfoot>
+                                <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
+                                  <td className="py-2 px-2.5 font-bold">
+                                    متوسط الأداء العام للمؤشرات
+                                  </td>
+                                  {periods.map((p) => {
+                                    const pAvg = computePeriodOverallAverage(pageKpis, p, records);
+                                    return (
+                                      <td
+                                        key={p}
+                                        className="py-2 px-1.5 text-center font-mono font-bold tabular-nums text-teal-900"
+                                      >
+                                        {pAvg !== null ? `${formatNumber(pAvg, 1)}%` : '—'}
+                                      </td>
+                                    );
+                                  })}
+                                  <td className="py-2 px-2 text-left font-mono font-bold tabular-nums bg-teal-100/70 text-teal-950 whitespace-nowrap">
+                                    {overallPerformanceAvg !== null
+                                      ? `${formatNumber(overallPerformanceAvg, 1)}%`
+                                      : '—'}
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                        )}
+
+                        {showDefinition && (
+                          <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 text-[10.5px]">
+                            {pageKpis.map((kpi) => (
+                              <div key={kpi.id} className="px-2.5 py-1.5">
+                                <span className="font-mono font-bold text-teal-900 ml-1.5">
+                                  {kpi.policyCode}
+                                </span>
+                                <span className="font-semibold text-slate-900">{kpi.name}: </span>
+                                <span className="text-slate-600">{kpi.definition}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  ) : (
+                    /* ==========================================================
+                       MODE B: SINGLE KPI DETAILED SHEET (1 KPI Selected)
+                       ========================================================== */
+                    <div className="space-y-5">
+                      {pageKpis.map((kpi, idxInPage) => {
+                        const stats = computeKpiStats(kpi, periods, records);
+                        const isCompact4 = false;
+                        const globalIdx = kpis.findIndex((k) => k.id === kpi.id);
+                        const color =
+                          SERIES_PALETTE[
+                            (globalIdx >= 0 ? globalIdx : idxInPage) % SERIES_PALETTE.length
+                          ];
+
+                        const singleRec =
+                          timeScope === 'single_month'
+                            ? records[periods[0]]?.[kpi.id]
+                            : undefined;
+                        const prevMonthKey =
+                          timeScope === 'single_month' ? getPreviousPeriod(periods[0]) : '';
+                        const prevMonthVal =
+                          timeScope === 'single_month'
+                            ? records[prevMonthKey]?.[kpi.id]?.value
+                            : undefined;
+
+                        return (
+                          <article
+                            key={kpi.id}
+                            className={`avoid-break border border-slate-300 rounded-lg ${
+                              isCompact4 ? 'p-3 space-y-2' : 'p-4 space-y-3'
+                            }`}
+                          >
+                            {/* KPI Card Header */}
+                            <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                  <span className="font-mono font-bold text-teal-800">
+                                    {kpi.policyCode}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{kpi.department}</span>
+                                </div>
+                                <h3
+                                  className={`font-bold text-slate-900 mt-0.5 leading-snug ${
+                                    isCompact4 ? 'text-xs' : 'text-sm'
+                                  }`}
+                                >
+                                  {kpi.name}
+                                </h3>
+                              </div>
+
+                              <div className="text-left shrink-0">
+                                <div
+                                  className={`font-mono font-bold tabular-nums text-slate-900 ${
+                                    isCompact4 ? 'text-sm' : 'text-base'
+                                  }`}
+                                >
+                                  {stats.average !== null
+                                    ? `${formatNumber(stats.average, 1)}${kpi.unit}`
+                                    : '—'}
+                                </div>
+                                <div className="text-[10px] font-medium text-slate-500">
+                                  {timeScope === 'single_month' ? 'نتيجة الشهر' : 'متوسط الفترة'}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Definition (Formula removed in print) */}
+                            {showDefinition && (
+                              <div
+                                className={`${
+                                  isCompact4 ? 'text-[10px]' : 'text-[11px]'
+                                } text-slate-600 bg-slate-50 rounded-md px-2.5 py-2 leading-snug`}
+                              >
+                                <strong className="text-slate-800">التعريف: </strong>
+                                {kpi.definition}
+                              </div>
+                            )}
+
+                            {/* Visualization: Single Month Gauge + Details OR Multi-Month Chart */}
+                            {timeScope === 'single_month' ? (
+                              <div className="space-y-3 py-1">
+                                {/* Achieved Percentage Visual Bar */}
+                                <div className="space-y-2 bg-slate-50/70 border border-slate-200 rounded-lg p-3">
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between text-[11px]">
+                                      <span className="font-semibold text-slate-700">
+                                        النسبة المحققة ({formatPeriodLabel(periods[0])})
+                                      </span>
+                                      <span className="font-mono font-bold text-slate-900">
+                                        {singleRec?.value !== undefined
+                                          ? `${formatNumber(singleRec.value, 1)}${kpi.unit}`
+                                          : 'غير مدخل'}
+                                      </span>
+                                    </div>
+                                    <div className="h-3 bg-slate-200 rounded-full overflow-hidden">
+                                      <div
+                                        className="h-full rounded-full"
+                                        style={{
+                                          width: `${Math.min(100, Math.max(0, singleRec?.value ?? 0))}%`,
+                                          backgroundColor: '#0D9488',
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Single Month Data Summary Box */}
+                                {showDataTable && (
+                                  <div className="border border-slate-200 rounded-md px-3 py-2 flex items-center justify-between text-[11px]">
+                                    <span className="text-slate-600 font-medium">
+                                      الشهر السابق ({formatPeriodLabel(prevMonthKey, true)})
+                                    </span>
+                                    <span className="font-mono font-bold text-slate-800 tabular-nums">
+                                      {prevMonthVal !== undefined
+                                        ? `${formatNumber(prevMonthVal, 1)}${kpi.unit}`
+                                        : '—'}
+                                    </span>
+                                  </div>
+                                )}
+
+                                {singleRec?.note && (
+                                  <div className="text-[11px] bg-amber-50/70 border border-amber-200/80 rounded-md px-2.5 py-1.5 text-slate-700">
+                                    <strong className="text-slate-900">ملاحظات الشهر: </strong>
+                                    {singleRec.note}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <>
+                                {/* Crisp Vector SVG Trend Chart */}
+                                <SingleKpiChart
+                                  kpi={kpi}
+                                  periods={periods}
+                                  records={records}
+                                  chartType={chartType}
+                                  showTargetLine={false}
+                                  showValueLabels={true}
+                                  height={orientation === 'landscape' ? 230 : 260}
+                                  compact={false}
+                                  accentColor={color}
+                                />
+
+                                {/* Compact Monthly Values Table */}
+                                {showDataTable && (
+                                  <div className="overflow-hidden border border-slate-200 rounded-md">
+                                    <table className="w-full text-center border-collapse">
+                                      <thead>
+                                        <tr className="bg-slate-100 text-[10px] text-slate-600 border-b border-slate-200">
+                                          {periods.map((p) => (
+                                            <th
+                                              key={p}
+                                              className="py-1 px-1 font-medium border-l border-slate-200 last:border-l-0"
+                                            >
+                                              {formatPeriodLabel(p, true)}
+                                            </th>
+                                          ))}
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        <tr className="text-[10.5px] font-mono font-semibold tabular-nums">
+                                          {periods.map((p) => {
+                                            const val = records[p]?.[kpi.id]?.value;
+                                            return (
+                                              <td
+                                                key={p}
+                                                className={`py-1.5 px-1 border-l border-slate-200 last:border-l-0 ${
+                                                  val !== undefined
+                                                    ? 'text-slate-800'
+                                                    : 'text-slate-300'
+                                                }`}
+                                              >
+                                                {val !== undefined
+                                                  ? `${formatNumber(val, 1)}${kpi.unit}`
+                                                  : '—'}
+                                              </td>
+                                            );
+                                          })}
+                                        </tr>
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Official Sign-Off Footer (Right: مدير وحدة مكافحة العدوى | Left: مدير عام المستشفى) */}
+                {showSignatures && (
+                  <footer className="mt-6 pt-4 border-t border-slate-300 flex items-end justify-between gap-6 text-xs text-slate-800">
+                    {/* Right Signature (RTL first flex child) */}
+                    <div className="text-right min-w-[180px]">
+                      <div className="font-bold text-slate-900 text-xs">
+                        مدير وحدة مكافحة العدوى
+                      </div>
+                      {organization.preparedBy &&
+                        organization.preparedBy.trim() !== 'مدير وحدة مكافحة العدوى' && (
+                          <div className="text-[11px] text-slate-600 mt-1">
+                            {organization.preparedBy}
+                          </div>
+                        )}
+                    </div>
+
+                    {/* Left Signature (RTL last flex child) */}
+                    <div className="text-left min-w-[180px]">
+                      <div className="font-bold text-slate-900 text-xs">
+                        مدير عام المستشفى
+                      </div>
+                      {organization.approvedBy &&
+                        organization.approvedBy.trim() !== 'مدير عام المستشفى' && (
+                          <div className="text-[11px] text-slate-600 mt-1">
+                            {organization.approvedBy}
+                          </div>
+                        )}
+                    </div>
+                  </footer>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
