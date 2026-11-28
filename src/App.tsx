@@ -423,9 +423,9 @@ export default function App() {
   };
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#F8FAFC] text-slate-900 flex">
+    <div dir="rtl" className="min-h-screen bg-[#F8FAFC] text-slate-900 flex print:block print:min-h-0 print:bg-white">
       {/* Desktop Sidebar (Right in RTL) */}
-      <aside className="no-print hidden lg:flex lg:flex-col w-64 shrink-0 bg-white border-l border-slate-200 sticky top-0 h-screen">
+      <aside className="no-print print:hidden hidden lg:flex lg:flex-col w-64 shrink-0 bg-white border-l border-slate-200 sticky top-0 h-screen">
         <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200">
           <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-teal-50 text-[#0D9488] shrink-0">
             <Activity className="w-5 h-5 animate-icon-heartbeat" />
@@ -474,7 +474,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Viewport */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 print:block">
         {/* Sticky Clinical Glass Top Bar (Compact 56px mobile, 64px desktop) */}
         <header className="no-print clinical-header-glass h-14 lg:h-16 border-b border-slate-200/80 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -632,7 +632,7 @@ export default function App() {
         )}
 
         {/* Active View Workspace */}
-        <main className="flex-1 p-3 sm:p-6 lg:p-8 pb-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:max-w-none">
           {activeTab === 'dashboard' && (
             <DashboardView
               kpis={kpis}

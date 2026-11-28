@@ -518,12 +518,22 @@ export const MultiKpiChart: React.FC<MultiKpiChartProps> = ({
     }));
   }, [kpis, periods, records]);
 
-  const overallSummaryAvg = useMemo(() => {
+  const { overallSummaryAvg, overallSummaryMin, overallSummaryMax } = useMemo(() => {
     const valid = overallAvgPoints
       .map((pt) => pt.value)
       .filter((v): v is number => v !== null);
-    if (valid.length === 0) return null;
-    return Number((valid.reduce((s, v) => s + v, 0) / valid.length).toFixed(1));
+    if (valid.length === 0) {
+      return {
+        overallSummaryAvg: null as number | null,
+        overallSummaryMin: null as number | null,
+        overallSummaryMax: null as number | null,
+      };
+    }
+    return {
+      overallSummaryAvg: Number((valid.reduce((s, v) => s + v, 0) / valid.length).toFixed(1)),
+      overallSummaryMin: Number(Math.min(...valid).toFixed(1)),
+      overallSummaryMax: Number(Math.max(...valid).toFixed(1)),
+    };
   }, [overallAvgPoints]);
 
   const { yMin, yMax, ticks } = useMemo(() => {
@@ -614,24 +624,44 @@ export const MultiKpiChart: React.FC<MultiKpiChartProps> = ({
         })}
 
         {showAverageTrendLine && overallSummaryAvg !== null && (
-          <div className="flex items-center gap-2 bg-slate-100/90 border border-slate-300/80 rounded-md px-2.5 py-0.5">
-            <svg width="24" height="10" viewBox="0 0 24 10" className="shrink-0 overflow-visible">
-              <line
-                x1="0"
-                y1="5"
-                x2="24"
-                y2="5"
-                stroke="#0F172A"
-                strokeWidth="2.4"
-                strokeDasharray="5 3"
-                strokeLinecap="round"
-              />
-              <circle cx="12" cy="5" r="3" fill="#0F172A" stroke="#ffffff" strokeWidth="1.2" />
-            </svg>
-            <span className="font-bold text-slate-900">متوسط الأداء العام (خط الاتجاه)</span>
-            <span className="font-mono font-bold text-slate-900 tabular-nums">
-              {formatNumber(overallSummaryAvg, 1)}%
-            </span>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 bg-slate-100/90 border border-slate-300/80 rounded-md px-2.5 py-0.5">
+            <div className="flex items-center gap-2">
+              <svg width="24" height="10" viewBox="0 0 24 10" className="shrink-0 overflow-visible">
+                <line
+                  x1="0"
+                  y1="5"
+                  x2="24"
+                  y2="5"
+                  stroke="#0F172A"
+                  strokeWidth="2.4"
+                  strokeDasharray="5 3"
+                  strokeLinecap="round"
+                />
+                <circle cx="12" cy="5" r="3" fill="#0F172A" stroke="#ffffff" strokeWidth="1.2" />
+              </svg>
+              <span className="font-bold text-slate-900">متوسط الأداء العام (خط الاتجاه)</span>
+              <span className="font-mono font-bold text-slate-900 tabular-nums">
+                {formatNumber(overallSummaryAvg, 1)}%
+              </span>
+            </div>
+            {overallSummaryMin !== null && overallSummaryMax !== null && validAvgCount > 1 && (
+              <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                <span aria-hidden="true" className="text-slate-400">·</span>
+                <span>
+                  أدنى متوسط:{' '}
+                  <strong className="font-mono text-rose-800 tabular-nums">
+                    {formatNumber(overallSummaryMin, 1)}%
+                  </strong>
+                </span>
+                <span aria-hidden="true" className="text-slate-400">·</span>
+                <span>
+                  أعلى متوسط:{' '}
+                  <strong className="font-mono text-emerald-800 tabular-nums">
+                    {formatNumber(overallSummaryMax, 1)}%
+                  </strong>
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>

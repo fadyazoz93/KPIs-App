@@ -172,6 +172,15 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
     [selectedKpis, periods, records]
   );
 
+  const overallAvgExtremes = useMemo(() => {
+    const scopePeriods = timeScope === 'single_month' ? availablePeriods : periods;
+    const vals = scopePeriods
+      .map((p) => computePeriodOverallAverage(selectedKpis, p, records))
+      .filter((v): v is number => v !== null);
+    if (vals.length === 0) return { min: null as number | null, max: null as number | null };
+    return { min: Math.min(...vals), max: Math.max(...vals) };
+  }, [selectedKpis, periods, availablePeriods, timeScope, records]);
+
   const pages = useMemo(() => {
     if (selectedKpis.length === 0) return [];
     return [selectedKpis];
@@ -779,14 +788,14 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
       )}
 
       {/* Live Paginated A4 Print Preview Workspace */}
-      <div className="print-workspace space-y-6 overflow-x-auto pb-2">
+      <div className="print-workspace space-y-6 overflow-x-auto print:overflow-visible pb-2">
         {pages.length === 0 ? (
           <div className="no-print bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center text-sm text-slate-500">
             اختر مؤشراً واحداً على الأقل من القائمة أعلاه لمعاينة صفحات التقرير القابل للطباعة.
           </div>
         ) : (
           <div
-            className="space-y-6 origin-top transition-transform duration-200"
+            className="space-y-6 origin-top transition-transform duration-200 print:space-y-0"
             style={
               isPreviewMode && previewZoom !== 100
                 ? { transform: `scale(${previewZoom / 100})` }
@@ -801,7 +810,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                   minHeight: orientation === 'landscape' ? '680px' : '1020px',
                 }}
               >
-                <div className="space-y-5">
+                <div className="space-y-4 print:space-y-3">
                   {/* Official Print Sheet Header (Right Logo | Centered Hospital & Unit | Left Logo) */}
                   <header className="pb-4 border-b-2 border-slate-900 space-y-2.5">
                     <div className="grid grid-cols-12 items-center gap-3">
@@ -846,11 +855,31 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                         <span className="font-semibold text-slate-900">{periodHeaderText}</span>
                       </div>
                       {isUnifiedMultiPage && overallPerformanceAvg !== null && (
-                        <div>
-                          <span className="text-slate-500">متوسط الأداء العام للمؤشرات: </span>
-                          <span className="font-mono font-bold text-teal-900 tabular-nums">
-                            {formatNumber(overallPerformanceAvg, 1)}%
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span>
+                            <span className="text-slate-500">متوسط الأداء العام للمؤشرات: </span>
+                            <span className="font-mono font-bold text-teal-900 tabular-nums">
+                              {formatNumber(overallPerformanceAvg, 1)}%
+                            </span>
                           </span>
+                          {overallAvgExtremes.min !== null && (
+                            <span>
+                              <span className="text-slate-400">· </span>
+                              <span className="text-slate-500">أدنى متوسط: </span>
+                              <span className="font-mono font-bold text-rose-800 tabular-nums">
+                                {formatNumber(overallAvgExtremes.min, 1)}%
+                              </span>
+                            </span>
+                          )}
+                          {overallAvgExtremes.max !== null && (
+                            <span>
+                              <span className="text-slate-400">· </span>
+                              <span className="text-slate-500">أعلى متوسط: </span>
+                              <span className="font-mono font-bold text-emerald-800 tabular-nums">
+                                {formatNumber(overallAvgExtremes.max, 1)}%
+                              </span>
+                            </span>
+                          )}
                         </div>
                       )}
                       <div>
@@ -881,60 +910,101 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                           />
                         </div>
 
-                        {showDataTable && (
-                          <div className="overflow-hidden border border-slate-200 rounded-lg">
-                            <table className="w-full text-[11px] text-right">
-                              <thead>
-                                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
-                                  <th className="py-1.5 px-2.5 font-semibold">الكود / المؤشر</th>
-                                  <th className="py-1.5 px-2 font-semibold text-left">النسبة المحققة</th>
-                                  <th className="py-1.5 px-2.5 font-semibold">ملاحظات الشهر</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-200">
-                                {pageKpis.map((kpi) => {
-                                  const rec = records[periods[0]]?.[kpi.id];
-                                  const val = rec?.value;
-                                  return (
-                                    <tr key={kpi.id}>
-                                      <td className="py-1.5 px-2.5">
-                                        <span className="font-mono font-semibold text-teal-900 ml-1.5">
-                                          {kpi.policyCode}
-                                        </span>
-                                        <span className="font-medium text-slate-900">
-                                          {kpi.name}
-                                        </span>
-                                      </td>
-                                      <td className="py-1.5 px-2 text-left font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
-                                        {val !== undefined
-                                          ? `${formatNumber(val, 1)}${kpi.unit}`
-                                          : '—'}
-                                      </td>
-                                      <td className="py-1.5 px-2.5 text-slate-600">
-                                        {rec?.note || '—'}
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                              <tfoot>
-                                <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
-                                  <td className="py-2 px-2.5 font-bold">
-                                    متوسط الأداء العام للمؤشرات
-                                  </td>
-                                  <td className="py-2 px-2 text-left font-mono font-bold tabular-nums text-teal-900 whitespace-nowrap">
-                                    {overallPerformanceAvg !== null
-                                      ? `${formatNumber(overallPerformanceAvg, 1)}%`
-                                      : '—'}
-                                  </td>
-                                  <td className="py-2 px-2.5 text-slate-600 text-[10.5px]">
-                                    متوسط نسب المؤشرات المختارة
-                                  </td>
-                                </tr>
-                              </tfoot>
-                            </table>
-                          </div>
-                        )}
+                        {showDataTable && (() => {
+                          const allPeriodAvgs = availablePeriods
+                            .map((p) => computePeriodOverallAverage(pageKpis, p, records))
+                            .filter((v): v is number => v !== null);
+                          const overallHistoricalMin =
+                            allPeriodAvgs.length > 0 ? Math.min(...allPeriodAvgs) : null;
+                          const overallHistoricalMax =
+                            allPeriodAvgs.length > 0 ? Math.max(...allPeriodAvgs) : null;
+
+                          return (
+                            <div className="overflow-hidden border border-slate-200 rounded-lg">
+                              <table className="w-full text-[11px] text-right">
+                                <thead>
+                                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                                    <th className="py-1.5 px-2.5 font-semibold">الكود / المؤشر</th>
+                                    <th className="py-1.5 px-2 font-semibold text-center whitespace-nowrap">
+                                      النسبة المحققة
+                                    </th>
+                                    <th className="py-1.5 px-2 font-semibold text-center whitespace-nowrap bg-rose-50/50 text-rose-900">
+                                      أدنى نسبة
+                                    </th>
+                                    <th className="py-1.5 px-2 font-semibold text-center whitespace-nowrap bg-emerald-50/50 text-emerald-900">
+                                      أعلى نسبة
+                                    </th>
+                                    <th className="py-1.5 px-2.5 font-semibold">ملاحظات الشهر</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-200">
+                                  {pageKpis.map((kpi) => {
+                                    const rec = records[periods[0]]?.[kpi.id];
+                                    const val = rec?.value;
+                                    const historyStats = computeKpiStats(
+                                      kpi,
+                                      availablePeriods,
+                                      records
+                                    );
+                                    return (
+                                      <tr key={kpi.id}>
+                                        <td className="py-1.5 px-2.5">
+                                          <span className="font-mono font-semibold text-teal-900 ml-1.5">
+                                            {kpi.policyCode}
+                                          </span>
+                                          <span className="font-medium text-slate-900">
+                                            {kpi.name}
+                                          </span>
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
+                                          {val !== undefined
+                                            ? `${formatNumber(val, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-mono font-semibold tabular-nums text-rose-800 bg-rose-50/25 whitespace-nowrap">
+                                          {historyStats.min !== null
+                                            ? `${formatNumber(historyStats.min, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-mono font-semibold tabular-nums text-emerald-800 bg-emerald-50/25 whitespace-nowrap">
+                                          {historyStats.max !== null
+                                            ? `${formatNumber(historyStats.max, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2.5 text-slate-600">
+                                          {rec?.note || '—'}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                  <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
+                                    <td className="py-2 px-2.5 font-bold">
+                                      متوسط الأداء العام للمؤشرات
+                                    </td>
+                                    <td className="py-2 px-2 text-center font-mono font-bold tabular-nums text-teal-900 whitespace-nowrap">
+                                      {overallPerformanceAvg !== null
+                                        ? `${formatNumber(overallPerformanceAvg, 1)}%`
+                                        : '—'}
+                                    </td>
+                                    <td className="py-2 px-2 text-center font-mono font-bold tabular-nums text-rose-900 whitespace-nowrap">
+                                      {overallHistoricalMin !== null
+                                        ? `${formatNumber(overallHistoricalMin, 1)}%`
+                                        : '—'}
+                                    </td>
+                                    <td className="py-2 px-2 text-center font-mono font-bold tabular-nums text-emerald-900 whitespace-nowrap">
+                                      {overallHistoricalMax !== null
+                                        ? `${formatNumber(overallHistoricalMax, 1)}%`
+                                        : '—'}
+                                    </td>
+                                    <td className="py-2 px-2.5 text-slate-600 text-[10.5px]">
+                                      متوسط نسب المؤشرات المختارة
+                                    </td>
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
+                          );
+                        })()}
 
                         {showDefinition && (
                           <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 text-[10.5px]">
@@ -963,81 +1033,115 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                           />
                         </div>
 
-                        {showDataTable && (
-                          <div className="overflow-hidden border border-slate-200 rounded-lg">
-                            <table className="w-full text-[11px] text-right">
-                              <thead>
-                                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
-                                  <th className="py-1.5 px-2.5 font-semibold">الكود / المؤشر</th>
-                                  {periods.map((p) => (
-                                    <th key={p} className="py-1.5 px-1.5 font-medium text-center">
-                                      {formatPeriodLabel(p, true)}
+                        {showDataTable && (() => {
+                          const periodOverallValues = periods
+                            .map((p) => computePeriodOverallAverage(pageKpis, p, records))
+                            .filter((v): v is number => v !== null);
+                          const overallMin =
+                            periodOverallValues.length > 0
+                              ? Math.min(...periodOverallValues)
+                              : null;
+                          const overallMax =
+                            periodOverallValues.length > 0
+                              ? Math.max(...periodOverallValues)
+                              : null;
+
+                          return (
+                            <div className="overflow-hidden border border-slate-200 rounded-lg">
+                              <table className="w-full text-[10.5px] text-right">
+                                <thead>
+                                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                                    <th className="py-1.5 px-2 font-semibold">الكود / المؤشر</th>
+                                    {periods.map((p) => (
+                                      <th key={p} className="py-1.5 px-1 font-medium text-center">
+                                        {formatPeriodLabel(p, true)}
+                                      </th>
+                                    ))}
+                                    <th className="py-1.5 px-1.5 font-semibold text-center bg-rose-50/60 text-rose-900 whitespace-nowrap">
+                                      أدنى نسبة
                                     </th>
-                                  ))}
-                                  <th className="py-1.5 px-2 font-semibold text-left bg-slate-200/60">
-                                    المتوسط
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-200">
-                                {pageKpis.map((kpi) => {
-                                  const stats = computeKpiStats(kpi, periods, records);
-                                  return (
-                                    <tr key={kpi.id}>
-                                      <td className="py-1.5 px-2.5">
-                                        <span className="font-mono font-semibold text-teal-900 ml-1.5">
-                                          {kpi.policyCode}
-                                        </span>
-                                        <span className="font-medium text-slate-900">
-                                          {kpi.name}
-                                        </span>
-                                      </td>
-                                      {periods.map((p) => {
-                                        const val = records[p]?.[kpi.id]?.value;
-                                        return (
-                                          <td
-                                            key={p}
-                                            className="py-1.5 px-1.5 text-center font-mono tabular-nums text-slate-800"
-                                          >
-                                            {val !== undefined ? formatNumber(val, 1) : '—'}
-                                          </td>
-                                        );
-                                      })}
-                                      <td className="py-1.5 px-2 text-left font-mono font-bold tabular-nums bg-slate-50">
-                                        {stats.average !== null
-                                          ? `${formatNumber(stats.average, 1)}%`
-                                          : '—'}
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                              <tfoot>
-                                <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
-                                  <td className="py-2 px-2.5 font-bold">
-                                    متوسط الأداء العام للمؤشرات
-                                  </td>
-                                  {periods.map((p) => {
-                                    const pAvg = computePeriodOverallAverage(pageKpis, p, records);
+                                    <th className="py-1.5 px-1.5 font-semibold text-center bg-emerald-50/60 text-emerald-900 whitespace-nowrap">
+                                      أعلى نسبة
+                                    </th>
+                                    <th className="py-1.5 px-1.5 font-semibold text-center bg-slate-200/60 whitespace-nowrap">
+                                      المتوسط
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-200">
+                                  {pageKpis.map((kpi) => {
+                                    const stats = computeKpiStats(kpi, periods, records);
                                     return (
-                                      <td
-                                        key={p}
-                                        className="py-2 px-1.5 text-center font-mono font-bold tabular-nums text-teal-900"
-                                      >
-                                        {pAvg !== null ? `${formatNumber(pAvg, 1)}%` : '—'}
-                                      </td>
+                                      <tr key={kpi.id}>
+                                        <td className="py-1.5 px-2">
+                                          <span className="font-mono font-semibold text-teal-900 ml-1">
+                                            {kpi.policyCode}
+                                          </span>
+                                          <span className="font-medium text-slate-900">
+                                            {kpi.name}
+                                          </span>
+                                        </td>
+                                        {periods.map((p) => {
+                                          const val = records[p]?.[kpi.id]?.value;
+                                          return (
+                                            <td
+                                              key={p}
+                                              className="py-1.5 px-1 text-center font-mono tabular-nums text-slate-800"
+                                            >
+                                              {val !== undefined ? formatNumber(val, 1) : '—'}
+                                            </td>
+                                          );
+                                        })}
+                                        <td className="py-1.5 px-1.5 text-center font-mono font-semibold tabular-nums text-rose-800 bg-rose-50/25 whitespace-nowrap">
+                                          {stats.min !== null
+                                            ? `${formatNumber(stats.min, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                        <td className="py-1.5 px-1.5 text-center font-mono font-semibold tabular-nums text-emerald-800 bg-emerald-50/25 whitespace-nowrap">
+                                          {stats.max !== null
+                                            ? `${formatNumber(stats.max, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                        <td className="py-1.5 px-1.5 text-center font-mono font-bold tabular-nums bg-slate-50 whitespace-nowrap">
+                                          {stats.average !== null
+                                            ? `${formatNumber(stats.average, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                      </tr>
                                     );
                                   })}
-                                  <td className="py-2 px-2 text-left font-mono font-bold tabular-nums bg-teal-100/70 text-teal-950 whitespace-nowrap">
-                                    {overallPerformanceAvg !== null
-                                      ? `${formatNumber(overallPerformanceAvg, 1)}%`
-                                      : '—'}
-                                  </td>
-                                </tr>
-                              </tfoot>
-                            </table>
-                          </div>
-                        )}
+                                  <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
+                                    <td className="py-2 px-2 font-bold">
+                                      متوسط الأداء العام للمؤشرات
+                                    </td>
+                                    {periods.map((p) => {
+                                      const pAvg = computePeriodOverallAverage(pageKpis, p, records);
+                                      return (
+                                        <td
+                                          key={p}
+                                          className="py-2 px-1 text-center font-mono font-bold tabular-nums text-teal-900"
+                                        >
+                                          {pAvg !== null ? `${formatNumber(pAvg, 1)}%` : '—'}
+                                        </td>
+                                      );
+                                    })}
+                                    <td className="py-2 px-1.5 text-center font-mono font-bold tabular-nums bg-rose-100/50 text-rose-900 whitespace-nowrap">
+                                      {overallMin !== null ? `${formatNumber(overallMin, 1)}%` : '—'}
+                                    </td>
+                                    <td className="py-2 px-1.5 text-center font-mono font-bold tabular-nums bg-emerald-100/50 text-emerald-900 whitespace-nowrap">
+                                      {overallMax !== null ? `${formatNumber(overallMax, 1)}%` : '—'}
+                                    </td>
+                                    <td className="py-2 px-1.5 text-center font-mono font-bold tabular-nums bg-teal-100/70 text-teal-950 whitespace-nowrap">
+                                      {overallPerformanceAvg !== null
+                                        ? `${formatNumber(overallPerformanceAvg, 1)}%`
+                                        : '—'}
+                                    </td>
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
+                          );
+                        })()}
 
                         {showDefinition && (
                           <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 text-[10.5px]">
@@ -1162,18 +1266,43 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                                 </div>
 
                                 {/* Single Month Data Summary Box */}
-                                {showDataTable && (
-                                  <div className="border border-slate-200 rounded-md px-3 py-2 flex items-center justify-between text-[11px]">
-                                    <span className="text-slate-600 font-medium">
-                                      الشهر السابق ({formatPeriodLabel(prevMonthKey, true)})
-                                    </span>
-                                    <span className="font-mono font-bold text-slate-800 tabular-nums">
-                                      {prevMonthVal !== undefined
-                                        ? `${formatNumber(prevMonthVal, 1)}${kpi.unit}`
-                                        : '—'}
-                                    </span>
-                                  </div>
-                                )}
+                                {showDataTable && (() => {
+                                  const historyStats = computeKpiStats(
+                                    kpi,
+                                    availablePeriods,
+                                    records
+                                  );
+                                  return (
+                                    <div className="grid grid-cols-3 gap-2 text-[11px]">
+                                      <div className="border border-slate-200 rounded-md px-3 py-2 flex items-center justify-between">
+                                        <span className="text-slate-600 font-medium">
+                                          الشهر السابق ({formatPeriodLabel(prevMonthKey, true)})
+                                        </span>
+                                        <span className="font-mono font-bold text-slate-800 tabular-nums">
+                                          {prevMonthVal !== undefined
+                                            ? `${formatNumber(prevMonthVal, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </span>
+                                      </div>
+                                      <div className="border border-rose-200/80 bg-rose-50/30 rounded-md px-3 py-2 flex items-center justify-between">
+                                        <span className="text-rose-900 font-medium">أدنى نسبة</span>
+                                        <span className="font-mono font-bold text-rose-800 tabular-nums">
+                                          {historyStats.min !== null
+                                            ? `${formatNumber(historyStats.min, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </span>
+                                      </div>
+                                      <div className="border border-emerald-200/80 bg-emerald-50/30 rounded-md px-3 py-2 flex items-center justify-between">
+                                        <span className="text-emerald-900 font-medium">أعلى نسبة</span>
+                                        <span className="font-mono font-bold text-emerald-800 tabular-nums">
+                                          {historyStats.max !== null
+                                            ? `${formatNumber(historyStats.max, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
 
                                 {singleRec?.note && (
                                   <div className="text-[11px] bg-amber-50/70 border border-amber-200/80 rounded-md px-2.5 py-1.5 text-slate-700">
@@ -1206,11 +1335,20 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                                           {periods.map((p) => (
                                             <th
                                               key={p}
-                                              className="py-1 px-1 font-medium border-l border-slate-200 last:border-l-0"
+                                              className="py-1 px-1 font-medium border-l border-slate-200"
                                             >
                                               {formatPeriodLabel(p, true)}
                                             </th>
                                           ))}
+                                          <th className="py-1 px-1.5 font-semibold border-l border-slate-200 bg-rose-50/70 text-rose-900 whitespace-nowrap">
+                                            أدنى نسبة
+                                          </th>
+                                          <th className="py-1 px-1.5 font-semibold border-l border-slate-200 bg-emerald-50/70 text-emerald-900 whitespace-nowrap">
+                                            أعلى نسبة
+                                          </th>
+                                          <th className="py-1 px-1.5 font-semibold bg-slate-200/70 text-slate-800 whitespace-nowrap">
+                                            المتوسط
+                                          </th>
                                         </tr>
                                       </thead>
                                       <tbody>
@@ -1220,7 +1358,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                                             return (
                                               <td
                                                 key={p}
-                                                className={`py-1.5 px-1 border-l border-slate-200 last:border-l-0 ${
+                                                className={`py-1.5 px-1 border-l border-slate-200 ${
                                                   val !== undefined
                                                     ? 'text-slate-800'
                                                     : 'text-slate-300'
@@ -1232,6 +1370,21 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                                               </td>
                                             );
                                           })}
+                                          <td className="py-1.5 px-1.5 border-l border-slate-200 text-rose-800 bg-rose-50/25 whitespace-nowrap">
+                                            {stats.min !== null
+                                              ? `${formatNumber(stats.min, 1)}${kpi.unit}`
+                                              : '—'}
+                                          </td>
+                                          <td className="py-1.5 px-1.5 border-l border-slate-200 text-emerald-800 bg-emerald-50/25 whitespace-nowrap">
+                                            {stats.max !== null
+                                              ? `${formatNumber(stats.max, 1)}${kpi.unit}`
+                                              : '—'}
+                                          </td>
+                                          <td className="py-1.5 px-1.5 font-bold text-slate-900 bg-slate-50 whitespace-nowrap">
+                                            {stats.average !== null
+                                              ? `${formatNumber(stats.average, 1)}${kpi.unit}`
+                                              : '—'}
+                                          </td>
                                         </tr>
                                       </tbody>
                                     </table>

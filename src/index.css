@@ -422,8 +422,39 @@
   body {
     background: #ffffff !important;
     color: #0f172a !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+
+  *::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+
+  #root,
+  main,
+  .print-workspace,
+  .print-sheet {
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
   }
 
   .no-print {
@@ -439,6 +470,7 @@
     margin: 0 !important;
     background: #ffffff !important;
     display: block !important;
+    overflow: visible !important;
   }
 
   .print-sheet {
@@ -458,6 +490,10 @@
   .print-sheet:last-child {
     page-break-after: auto;
     break-after: auto;
+  }
+
+  tfoot {
+    display: table-row-group !important;
   }
 
   .avoid-break,

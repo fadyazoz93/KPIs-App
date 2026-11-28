@@ -103,6 +103,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [kpis, last6Periods, records]
   );
 
+  const overallAverageExtremes = useMemo(() => {
+    const vals = availablePeriods
+      .map((p) => computePeriodOverallAverage(kpis, p, records))
+      .filter((v): v is number => v !== null);
+    if (vals.length === 0) return { min: null as number | null, max: null as number | null };
+    return { min: Math.min(...vals), max: Math.max(...vals) };
+  }, [kpis, availablePeriods, records]);
+
   const featuredKpi = kpis.find((k) => k.id === featuredKpiId) || kpis[0];
 
   const completionPct =
@@ -230,6 +238,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }}
                 />
               </div>
+              {overallAverageExtremes.min !== null && overallAverageExtremes.max !== null && (
+                <div className="flex items-center justify-between gap-1 pt-1 text-[10px] sm:text-[11px] text-slate-600">
+                  <span className="truncate">
+                    أدنى متوسط:{' '}
+                    <strong className="font-num text-rose-700">
+                      {formatNumber(overallAverageExtremes.min, 1)}%
+                    </strong>
+                  </span>
+                  <span className="truncate">
+                    أعلى متوسط:{' '}
+                    <strong className="font-num text-emerald-700">
+                      {formatNumber(overallAverageExtremes.max, 1)}%
+                    </strong>
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>

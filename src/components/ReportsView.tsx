@@ -163,6 +163,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     [selectedKpis, trendPeriods, records]
   );
 
+  const trendOverallExtremes = useMemo(() => {
+    const vals = trendPeriods
+      .map((p) => computePeriodOverallAverage(selectedKpis, p, records))
+      .filter((v): v is number => v !== null);
+    if (vals.length === 0) return { min: null as number | null, max: null as number | null };
+    return { min: Math.min(...vals), max: Math.max(...vals) };
+  }, [selectedKpis, trendPeriods, records]);
+
   const compareOverallA = useMemo(
     () => computeOverallPerformanceAverage(selectedKpis, periodAList, records),
     [selectedKpis, periodAList, records]
@@ -845,14 +853,39 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <h3 className="text-base font-semibold text-slate-900">
               جدول القيم الشهرية التفصيلي
             </h3>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
               {trendOverallAverage !== null && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-50 border border-teal-200/80 text-xs font-bold text-[#0D9488]">
-                  <span>متوسط الأداء العام:</span>
-                  <span className="font-num">{formatNumber(trendOverallAverage, 1)}%</span>
-                </span>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="font-bold text-[#0D9488]">
+                    متوسط الأداء العام:{' '}
+                    <span className="font-num">{formatNumber(trendOverallAverage, 1)}%</span>
+                  </span>
+                  {trendOverallExtremes.min !== null && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="text-slate-600">
+                        أدنى متوسط:{' '}
+                        <strong className="font-num text-rose-700">
+                          {formatNumber(trendOverallExtremes.min, 1)}%
+                        </strong>
+                      </span>
+                    </>
+                  )}
+                  {trendOverallExtremes.max !== null && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="text-slate-600">
+                        أعلى متوسط:{' '}
+                        <strong className="font-num text-emerald-700">
+                          {formatNumber(trendOverallExtremes.max, 1)}%
+                        </strong>
+                      </span>
+                    </>
+                  )}
+                </div>
               )}
-              <span className="text-xs text-slate-500">
+              <span aria-hidden="true" className="text-slate-300 hidden sm:inline">·</span>
+              <span className="text-slate-500">
                 {trendPeriods.length} أشهر معروضة
               </span>
             </div>
@@ -869,7 +902,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       {formatPeriodLabel(p, true)}
                     </th>
                   ))}
-                  <th className="py-3 px-3 font-semibold text-left bg-slate-100/70 text-slate-800">
+                  <th className="py-3 px-3 font-semibold text-center bg-rose-50/60 text-rose-900 whitespace-nowrap">
+                    أدنى نسبة
+                  </th>
+                  <th className="py-3 px-3 font-semibold text-center bg-emerald-50/60 text-emerald-900 whitespace-nowrap">
+                    أعلى نسبة
+                  </th>
+                  <th className="py-3 px-3 font-semibold text-center bg-slate-100/70 text-slate-800 whitespace-nowrap">
                     المتوسط
                   </th>
                 </tr>
@@ -898,7 +937,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           </td>
                         );
                       })}
-                      <td className="py-3 px-3 text-left font-mono font-bold text-slate-900 tabular-nums bg-slate-50/70 whitespace-nowrap">
+                      <td className="py-3 px-3 text-center font-mono font-semibold text-rose-800 tabular-nums bg-rose-50/25 whitespace-nowrap">
+                        {stats.min !== null ? `${formatNumber(stats.min, 1)}${kpi.unit}` : '—'}
+                      </td>
+                      <td className="py-3 px-3 text-center font-mono font-semibold text-emerald-800 tabular-nums bg-emerald-50/25 whitespace-nowrap">
+                        {stats.max !== null ? `${formatNumber(stats.max, 1)}${kpi.unit}` : '—'}
+                      </td>
+                      <td className="py-3 px-3 text-center font-mono font-bold text-slate-900 tabular-nums bg-slate-50/70 whitespace-nowrap">
                         {stats.average !== null
                           ? `${formatNumber(stats.average, 1)}${kpi.unit}`
                           : '—'}
@@ -906,8 +951,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     </tr>
                   );
                 })}
-              </tbody>
-              <tfoot>
                 <tr className="border-t-2 border-teal-200/80 bg-teal-50/70">
                   <td className="py-3 px-4 sticky right-0 bg-teal-50 font-bold text-teal-950">
                     متوسط الأداء العام للمؤشرات
@@ -923,13 +966,23 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       </td>
                     );
                   })}
-                  <td className="py-3 px-3 text-left font-mono font-bold text-[#0D9488] tabular-nums bg-teal-100/70 whitespace-nowrap">
+                  <td className="py-3 px-3 text-center font-mono font-bold text-rose-900 tabular-nums bg-rose-100/50 whitespace-nowrap">
+                    {trendOverallExtremes.min !== null
+                      ? `${formatNumber(trendOverallExtremes.min, 1)}%`
+                      : '—'}
+                  </td>
+                  <td className="py-3 px-3 text-center font-mono font-bold text-emerald-900 tabular-nums bg-emerald-100/50 whitespace-nowrap">
+                    {trendOverallExtremes.max !== null
+                      ? `${formatNumber(trendOverallExtremes.max, 1)}%`
+                      : '—'}
+                  </td>
+                  <td className="py-3 px-3 text-center font-mono font-bold text-[#0D9488] tabular-nums bg-teal-100/70 whitespace-nowrap">
                     {trendOverallAverage !== null
                       ? `${formatNumber(trendOverallAverage, 1)}%`
                       : '—'}
                   </td>
                 </tr>
-              </tfoot>
+              </tbody>
             </table>
           </div>
         </div>
