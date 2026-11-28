@@ -453,13 +453,19 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                       </label>
                       <div className="relative">
                         <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          max="100"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
                           dir="ltr"
                           value={row.valueStr}
-                          onChange={(e) => updateRow(kpi.id, { valueStr: e.target.value })}
+                          onChange={(e) => {
+                            const normalized = e.target.value
+                              .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+                              .replace(/[،,]/g, '.');
+                            if (/^\d*\.?\d*$/.test(normalized)) {
+                              updateRow(kpi.id, { valueStr: normalized });
+                            }
+                          }}
                           placeholder="0.0"
                           className="w-full pl-9 pr-3.5 py-2.5 text-base font-num font-bold text-left border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
                         />
