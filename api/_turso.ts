@@ -25,7 +25,7 @@ export function isTursoConfigured(): boolean {
   return Boolean(url && token);
 }
 
-function getTursoClient(): Client | null {
+export function getTursoClient(): Client | null {
   if (!isTursoConfigured()) return null;
   if (!tursoClient) {
     tursoClient = createClient({
@@ -93,6 +93,33 @@ export function validatePayload(
       kpi.policyCode.length > 80
     ) {
       return { ok: false, error: 'بيانات أحد المؤشرات غير مكتملة أو غير صالحة.' };
+    }
+
+    if (kpi.externalSource !== undefined && kpi.externalSource !== null) {
+      if (typeof kpi.externalSource !== 'object' || Array.isArray(kpi.externalSource)) {
+        return { ok: false, error: 'إعدادات المصدر الخارجي لأحد المؤشرات غير صالحة.' };
+      }
+      const ext = kpi.externalSource as Record<string, unknown>;
+      if (ext.type !== 'url' && ext.type !== 'turso_table') {
+        return { ok: false, error: 'نوع المصدر الخارجي غير صالح.' };
+      }
+      if (
+        typeof ext.indicatorKey !== 'string' ||
+        ext.indicatorKey.trim().length === 0 ||
+        ext.indicatorKey.length > 240
+      ) {
+        return { ok: false, error: 'معرّف المؤشر في المصدر الخارجي غير صالح.' };
+      }
+      if (ext.type === 'url' && !isSafeHttpUrlOrEmpty(ext.appUrl)) {
+        return { ok: false, error: 'رابط التطبيق الخارجي غير صالح.' };
+      }
+      if (
+        ext.type === 'turso_table' &&
+        (typeof ext.tableName !== 'string' ||
+          !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(ext.tableName.trim()))
+      ) {
+        return { ok: false, error: 'اسم جدول Turso المرتبط غير صالح.' };
+      }
     }
   }
 

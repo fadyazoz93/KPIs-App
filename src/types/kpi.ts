@@ -1,5 +1,15 @@
 export type KpiPolarity = 'higher_better' | 'lower_better';
 
+export type ExternalSourceType = 'url' | 'turso_table';
+
+export interface KpiExternalSource {
+  type: ExternalSourceType;
+  appUrl?: string;
+  tableName?: string;
+  indicatorKey: string;
+  indicatorLabel?: string;
+}
+
 export interface KpiDefinition {
   id: string;
   name: string;
@@ -12,6 +22,7 @@ export interface KpiDefinition {
   unit: string;
   numeratorLabel?: string;
   denominatorLabel?: string;
+  externalSource?: KpiExternalSource;
   createdAt: string;
 }
 

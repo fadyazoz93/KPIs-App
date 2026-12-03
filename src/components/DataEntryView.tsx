@@ -1,14 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calculator,
   ChevronDown,
   ChevronUp,
   Info,
+  Link2,
+  Lock,
+  RefreshCw,
   Save,
   Search,
 } from 'lucide-react';
 import { ARABIC_MONTHS } from '../data/seedData';
 import { KpiDefinition, MonthlyEntryValue, MonthlyRecordsMap } from '../types/kpi';
+import { syncExternalComplianceRates } from '../services/externalSource';
 import {
   formatNumber,
   formatPeriodKey,
@@ -23,6 +27,10 @@ interface DataEntryViewProps {
   records: MonthlyRecordsMap;
   initialPeriod: string;
   onSaveMonthRecords: (
+    period: string,
+    entries: Record<string, MonthlyEntryValue>
+  ) => void;
+  onMergeSyncedRecords: (
     period: string,
     entries: Record<string, MonthlyEntryValue>
   ) => void;
@@ -42,6 +50,7 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
   records,
   initialPeriod,
   onSaveMonthRecords,
+  onMergeSyncedRecords,
   onNotify,
 }) => {
   const initialParsed = parsePeriodKey(initialPeriod);
@@ -52,26 +61,82 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
   const [expandedInfoIds, setExpandedInfoIds] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
   const [isDirty, setIsDirty] = useState(false);
+  const [syncingIds, setSyncingIds] = useState<string[]>([]);
+  const [syncErrors, setSyncErrors] = useState<Record<string, string>>({});
+  const lastAutoSyncSignatureRef = useRef<string>('');
+  const lastHydratedPeriodRef = useRef<string>('');
+  const activePeriodRef = useRef<string>('');
+
+  const linkedKpis = useMemo(
+    () => kpis.filter((k) => Boolean(k.externalSource)),
+    [kpis]
+  );
+
+  const linkedSignature = useMemo(
+    () =>
+      linkedKpis
+        .map(
+          (k) =>
+            `${k.id}:${k.externalSource?.type}:${k.externalSource?.appUrl || k.externalSource?.tableName}:${k.externalSource?.indicatorKey}`
+        )
+        .join('|'),
+    [linkedKpis]
+  );
 
   const activePeriod = formatPeriodKey(selectedYear, selectedMonth);
   const previousPeriod = getPreviousPeriod(activePeriod);
+  activePeriodRef.current = activePeriod;
 
   useEffect(() => {
     const existing = records[activePeriod] || {};
-    const nextDrafts: Record<string, DraftRow> = {};
+    const periodChanged = lastHydratedPeriodRef.current !== activePeriod;
 
-    for (const kpi of kpis) {
-      const rec = existing[kpi.id];
-      nextDrafts[kpi.id] = {
-        valueStr: rec !== undefined ? String(rec.value) : '',
-        numStr: rec?.numerator !== undefined ? String(rec.numerator) : '',
-        denStr: rec?.denominator !== undefined ? String(rec.denominator) : '',
-        note: rec?.note || '',
-        useCalc: false,
-      };
+    if (periodChanged) {
+      lastHydratedPeriodRef.current = activePeriod;
+      const nextDrafts: Record<string, DraftRow> = {};
+      for (const kpi of kpis) {
+        const rec = existing[kpi.id];
+        nextDrafts[kpi.id] = {
+          valueStr: rec !== undefined ? String(rec.value) : '',
+          numStr: rec?.numerator !== undefined ? String(rec.numerator) : '',
+          denStr: rec?.denominator !== undefined ? String(rec.denominator) : '',
+          note: rec?.note || '',
+          useCalc: false,
+        };
+      }
+      setDrafts(nextDrafts);
+      setIsDirty(false);
+      setSyncErrors({});
+      return;
     }
-    setDrafts(nextDrafts);
-    setIsDirty(false);
+
+    setDrafts((prev) => {
+      const next: Record<string, DraftRow> = {};
+      for (const kpi of kpis) {
+        const rec = existing[kpi.id];
+        const prevRow = prev[kpi.id];
+        if (kpi.externalSource) {
+          next[kpi.id] = {
+            valueStr: rec !== undefined ? String(rec.value) : prevRow?.valueStr || '',
+            numStr: '',
+            denStr: '',
+            note: prevRow ? prevRow.note : rec?.note || '',
+            useCalc: false,
+          };
+        } else if (prevRow) {
+          next[kpi.id] = prevRow;
+        } else {
+          next[kpi.id] = {
+            valueStr: rec !== undefined ? String(rec.value) : '',
+            numStr: rec?.numerator !== undefined ? String(rec.numerator) : '',
+            denStr: rec?.denominator !== undefined ? String(rec.denominator) : '',
+            note: rec?.note || '',
+            useCalc: false,
+          };
+        }
+      }
+      return next;
+    });
   }, [activePeriod, kpis, records]);
 
   const years = useMemo(() => {
@@ -167,6 +232,131 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
     );
   };
 
+  const handleSyncLinkedKpis = async (
+    targetKpis: KpiDefinition[],
+    options?: { silent?: boolean }
+  ) => {
+    const validTargets = targetKpis.filter((k) => Boolean(k.externalSource));
+    if (validTargets.length === 0) {
+      if (!options?.silent) {
+        onNotify('لا توجد مؤشرات مرتبطة بمصدر خارجي حالياً.', 'error');
+      }
+      return;
+    }
+
+    const requestPeriod = activePeriod;
+    const ids = validTargets.map((k) => k.id);
+    setSyncingIds((prev) => Array.from(new Set([...prev, ...ids])));
+    const res = await syncExternalComplianceRates(
+      requestPeriod,
+      validTargets.map((k) => ({ kpiId: k.id, source: k.externalSource! }))
+    );
+    setSyncingIds((prev) => prev.filter((id) => !ids.includes(id)));
+
+    const isStillActivePeriod = activePeriodRef.current === requestPeriod;
+
+    if (!res.ok || !res.results) {
+      const errMsg = res.error || 'تعذر جلب نسب الالتزام من المصادر المرتبطة.';
+      if (isStillActivePeriod) {
+        setSyncErrors((prev) => {
+          const next = { ...prev };
+          for (const id of ids) next[id] = errMsg;
+          return next;
+        });
+      }
+      if (!options?.silent) {
+        onNotify(errMsg, 'error');
+      }
+      return;
+    }
+
+    const succeeded = res.results.filter((r) => r.ok && typeof r.value === 'number');
+    const failed = res.results.filter((r) => !r.ok);
+
+    if (isStillActivePeriod) {
+      setSyncErrors((prev) => {
+        const next = { ...prev };
+        for (const item of succeeded) {
+          delete next[item.kpiId];
+        }
+        for (const item of failed) {
+          next[item.kpiId] = item.error || 'تعذر الجلب من المصدر المرتبط.';
+        }
+        return next;
+      });
+    }
+
+    if (succeeded.length > 0) {
+      const now = new Date().toISOString();
+      const existingMonth = records[requestPeriod] || {};
+      const syncedEntries: Record<string, MonthlyEntryValue> = {};
+
+      for (const item of succeeded) {
+        const rounded = Number(item.value!.toFixed(2));
+        const existingNote = isStillActivePeriod
+          ? drafts[item.kpiId]?.note?.trim() || existingMonth[item.kpiId]?.note
+          : existingMonth[item.kpiId]?.note;
+        syncedEntries[item.kpiId] = {
+          kpiId: item.kpiId,
+          value: rounded,
+          note: existingNote || undefined,
+          updatedAt: now,
+        };
+      }
+
+      if (isStillActivePeriod) {
+        setDrafts((prev) => {
+          const next = { ...prev };
+          for (const item of succeeded) {
+            const rounded = Number(item.value!.toFixed(2));
+            const current = next[item.kpiId] || {
+              valueStr: '',
+              numStr: '',
+              denStr: '',
+              note: '',
+              useCalc: false,
+            };
+            next[item.kpiId] = {
+              ...current,
+              valueStr: String(rounded),
+              useCalc: false,
+            };
+          }
+          return next;
+        });
+      }
+
+      onMergeSyncedRecords(requestPeriod, syncedEntries);
+    }
+
+    if (!options?.silent) {
+      if (succeeded.length > 0 && failed.length === 0) {
+        onNotify(
+          `تم تحديث وحفظ نسبة الالتزام التلقائية لـ ${succeeded.length} مؤشر لشهر ${formatPeriodLabel(requestPeriod)}.`
+        );
+      } else if (succeeded.length > 0 && failed.length > 0) {
+        onNotify(
+          `تم جلب ${succeeded.length} مؤشر وتعذر جلب ${failed.length} مؤشر من المصدر المرتبط.`,
+          'error'
+        );
+      } else {
+        onNotify(
+          failed[0]?.error || 'تعذر جلب نسبة الالتزام من المصدر الخارجي.',
+          'error'
+        );
+      }
+    }
+  };
+
+  // Automatically fetch linked KPIs whenever the selected period or linked source configuration changes
+  useEffect(() => {
+    if (linkedKpis.length === 0) return;
+    const sig = `${activePeriod}::${linkedSignature}`;
+    if (lastAutoSyncSignatureRef.current === sig) return;
+    lastAutoSyncSignatureRef.current = sig;
+    void handleSyncLinkedKpis(linkedKpis, { silent: true });
+  }, [activePeriod, linkedSignature]);
+
   return (
     <div className="space-y-4">
       {/* Header & Primary Save CTA */}
@@ -176,7 +366,7 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
             إدخال النسب الشهرية
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            اختر الشهر والسنة ثم أدخل النسبة المحققة لكل مؤشر مباشرة أو باستخدام حاسبة البسط والمقام
+            اختر الشهر والسنة لإدخال نسب المؤشرات اليدوية؛ أما المؤشرات المرتبطة برابط أو مصدر خارجي فتُجلب نسبتها تلقائياً
           </p>
         </div>
 
@@ -185,6 +375,23 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
             <span className="inline-flex items-center justify-center px-3 py-1.5 rounded-full text-xs font-semibold bg-[#FEF3C7] text-[#B45309]">
               توجد تعديلات غير محفوظة
             </span>
+          )}
+          {linkedKpis.length > 0 && (
+            <button
+              type="button"
+              disabled={syncingIds.length > 0}
+              onClick={() => void handleSyncLinkedKpis(linkedKpis)}
+              className="touch-target inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-sky-50 text-[#0284C7] border border-sky-200 text-xs sm:text-sm font-semibold rounded-xl hover:bg-sky-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${syncingIds.length > 0 ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {syncingIds.length > 0
+                  ? 'جاري التحديث التلقائي...'
+                  : `تحديث النسب المرتبطة (${linkedKpis.length})`}
+              </span>
+            </button>
           )}
           <button
             type="button"
@@ -380,6 +587,9 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
               const prevVal = records[previousPeriod]?.[kpi.id]?.value;
               const infoOpen = !!expandedInfoIds[kpi.id];
               const isFilled = numericVal !== undefined;
+              const isAutoLinked = Boolean(kpi.externalSource);
+              const isSyncingThis = syncingIds.includes(kpi.id);
+              const syncErrorThis = syncErrors[kpi.id];
 
               return (
                 <div key={kpi.id} className="p-5 hover:bg-slate-50/50 transition-colors">
@@ -419,20 +629,38 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                           )}
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => updateRow(kpi.id, { useCalc: !row.useCalc })}
-                          className={`inline-flex items-center gap-1 font-semibold transition-colors ${
-                            row.useCalc
-                              ? 'text-[#0D9488]'
-                              : 'text-slate-600 hover:text-[#0D9488]'
-                          }`}
-                        >
-                          <Calculator className="w-3.5 h-3.5" />
-                          <span>
-                            {row.useCalc ? 'إخفاء حاسبة البسط والمقام' : 'حساب من البسط والمقام'}
-                          </span>
-                        </button>
+                        {!isAutoLinked && (
+                          <button
+                            type="button"
+                            onClick={() => updateRow(kpi.id, { useCalc: !row.useCalc })}
+                            className={`inline-flex items-center gap-1 font-semibold transition-colors ${
+                              row.useCalc
+                                ? 'text-[#0D9488]'
+                                : 'text-slate-600 hover:text-[#0D9488]'
+                            }`}
+                          >
+                            <Calculator className="w-3.5 h-3.5" />
+                            <span>
+                              {row.useCalc ? 'إخفاء حاسبة البسط والمقام' : 'حساب من البسط والمقام'}
+                            </span>
+                          </button>
+                        )}
+
+                        {isAutoLinked && (
+                          <button
+                            type="button"
+                            disabled={isSyncingThis}
+                            onClick={() => void handleSyncLinkedKpis([kpi])}
+                            className="inline-flex items-center gap-1 text-[#0284C7] hover:text-sky-800 disabled:opacity-50 font-semibold transition-colors"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${isSyncingThis ? 'animate-spin' : ''}`}
+                            />
+                            <span>
+                              {isSyncingThis ? 'جاري التحديث...' : 'تحديث من المصدر'}
+                            </span>
+                          </button>
+                        )}
 
                         {prevVal !== undefined && (
                           <span className="text-slate-500">
@@ -446,40 +674,88 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Percentage Input Column */}
+                    {/* Percentage Input Column (Automatic Read-Only when Linked, Editable when Manual) */}
                     <div className="lg:col-span-3">
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        النسبة المحققة ({kpi.unit})
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          autoComplete="off"
-                          dir="ltr"
-                          value={row.valueStr}
-                          onChange={(e) => {
-                            const normalized = e.target.value
-                              .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-                              .replace(/[،,]/g, '.');
-                            if (/^\d*\.?\d*$/.test(normalized)) {
-                              updateRow(kpi.id, { valueStr: normalized });
-                            }
-                          }}
-                          placeholder="0.0"
-                          className="w-full pl-9 pr-3.5 py-2.5 text-base font-num font-bold text-left border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
-                        />
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-num text-slate-400">
-                          {kpi.unit}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 text-[11px] font-medium">
-                        {isFilled ? (
-                          <span className="text-[#059669]">تم إدخال النسبة</span>
-                        ) : (
-                          <span className="text-slate-400">بانتظار الإدخال</span>
+                      <label className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 mb-1">
+                        <span>النسبة المحققة ({kpi.unit})</span>
+                        {isAutoLinked && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0284C7]">
+                            <Link2 className="w-3 h-3" />
+                            <span>جلب تلقائي</span>
+                          </span>
                         )}
-                      </div>
+                      </label>
+
+                      {isAutoLinked ? (
+                        <div className="space-y-1.5">
+                          <div
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-sky-200/80 bg-sky-50/45 flex items-center justify-between gap-2"
+                            aria-readonly="true"
+                          >
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                              <Lock className="w-3.5 h-3.5 text-[#0284C7]" />
+                              <span>تلقائي</span>
+                            </span>
+                            <span
+                              dir="ltr"
+                              className="text-base font-num font-bold text-slate-900 tabular-nums"
+                            >
+                              {isSyncingThis
+                                ? '...'
+                                : numericVal !== undefined
+                                  ? `${formatNumber(numericVal, 1)}${kpi.unit}`
+                                  : '—'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-medium leading-snug">
+                            {isSyncingThis ? (
+                              <span className="text-[#0284C7]">جاري جلب نسبة الالتزام تلقائياً...</span>
+                            ) : syncErrorThis ? (
+                              <span className="text-rose-600">{syncErrorThis}</span>
+                            ) : isFilled ? (
+                              <span className="text-[#059669]">
+                                تم الجلب تلقائياً من المصدر المرتبط
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">
+                                لا توجد قيمة لهذا الشهر في المصدر المرتبط
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="relative">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              autoComplete="off"
+                              dir="ltr"
+                              value={row.valueStr}
+                              onChange={(e) => {
+                                const normalized = e.target.value
+                                  .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+                                  .replace(/[،,]/g, '.');
+                                if (/^\d*\.?\d*$/.test(normalized)) {
+                                  updateRow(kpi.id, { valueStr: normalized });
+                                }
+                              }}
+                              placeholder="0.0"
+                              className="w-full pl-9 pr-3.5 py-2.5 text-base font-num font-bold text-left border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
+                            />
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-num text-slate-400">
+                              {kpi.unit}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 text-[11px] font-medium">
+                            {isFilled ? (
+                              <span className="text-[#059669]">تم إدخال النسبة</span>
+                            ) : (
+                              <span className="text-slate-400">بانتظار الإدخال</span>
+                            )}
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     {/* Monthly Note Column */}
@@ -497,8 +773,8 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Formula Calculator Helper Drawer */}
-                  {row.useCalc && (
+                  {/* Formula Calculator Helper Drawer (Manual KPIs only) */}
+                  {!isAutoLinked && row.useCalc && (
                     <div className="mt-4 pt-3.5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end bg-[#F8FAFC] p-4 rounded-xl border border-slate-200/70">
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">

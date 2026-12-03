@@ -1,12 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  CheckCircle2,
   CloudDownload,
   CloudUpload,
   Database,
   Download,
   Edit2,
+  Globe,
   Image as ImageIcon,
+  Link2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -15,10 +20,18 @@ import {
 } from 'lucide-react';
 import {
   KpiDefinition,
+  KpiExternalSource,
   KpiPolarity,
   MonthlyRecordsMap,
   OrganizationSettings,
 } from '../types/kpi';
+import {
+  DiscoveredIndicatorOption,
+  inspectExternalAppUrl,
+  inspectSharedTursoTable,
+  listSharedTursoTablesClient,
+} from '../services/externalSource';
+import { formatNumber } from '../utils/kpiHelpers';
 import { DriveLogoImage } from './DriveLogoImage';
 
 interface SettingsViewProps {
@@ -55,6 +68,18 @@ const EMPTY_FORM: Omit<KpiDefinition, 'id' | 'createdAt'> = {
   denominatorLabel: '',
 };
 
+const normalizeExternalUrl = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${pathname}${parsed.search}`;
+  } catch {
+    return trimmed.replace(/\/+$/, '').toLowerCase();
+  }
+};
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   kpis,
   records,
@@ -83,9 +108,93 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [orgForm, setOrgForm] = useState<OrganizationSettings>(organization);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // External compliance source linking state (inside KPI Add/Edit form)
+  const [sourceMode, setSourceMode] = useState<'none' | 'url' | 'turso_table'>('none');
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [sourceTable, setSourceTable] = useState('');
+  const [sourceIndicatorKey, setSourceIndicatorKey] = useState('');
+  const [sourceIndicatorLabel, setSourceIndicatorLabel] = useState('');
+  const [discoveredIndicators, setDiscoveredIndicators] = useState<DiscoveredIndicatorOption[]>([]);
+  const [tursoTables, setTursoTables] = useState<string[]>([]);
+  const [inspectBusy, setInspectBusy] = useState(false);
+  const [inspectFeedback, setInspectFeedback] = useState<{
+    tone: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const discoveredCacheRef = useRef<Record<string, DiscoveredIndicatorOption[]>>({});
+  const lastAutoInspectedSourceRef = useRef<string>('');
+
   useEffect(() => {
     setOrgForm(organization);
   }, [organization]);
+
+  const normalizedSourceUrl = useMemo(() => normalizeExternalUrl(sourceUrl), [sourceUrl]);
+
+  // Unique external URLs already linked to other KPI cards (for quick reuse without retyping)
+  const existingLinkedUrls = useMemo(() => {
+    const map = new Map<string, { url: string; count: number; labels: string[] }>();
+    for (const k of kpis) {
+      if (k.id === editingId) continue;
+      if (k.externalSource?.type !== 'url' || !k.externalSource.appUrl) continue;
+      const norm = normalizeExternalUrl(k.externalSource.appUrl);
+      if (!norm) continue;
+      const existing = map.get(norm);
+      if (existing) {
+        existing.count += 1;
+        existing.labels.push(k.policyCode);
+      } else {
+        map.set(norm, {
+          url: k.externalSource.appUrl,
+          count: 1,
+          labels: [k.policyCode],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [kpis, editingId]);
+
+  // Other KPI cards sharing the exact same URL as the currently entered URL
+  const sameUrlLinkedKpis = useMemo(() => {
+    if (!normalizedSourceUrl) return [];
+    return kpis.filter(
+      (k) =>
+        k.id !== editingId &&
+        k.externalSource?.type === 'url' &&
+        k.externalSource.appUrl &&
+        normalizeExternalUrl(k.externalSource.appUrl) === normalizedSourceUrl
+    );
+  }, [kpis, editingId, normalizedSourceUrl]);
+
+  // Other KPI cards sharing the exact same Turso table
+  const sameTableLinkedKpis = useMemo(() => {
+    const tbl = sourceTable.trim();
+    if (!tbl) return [];
+    return kpis.filter(
+      (k) =>
+        k.id !== editingId &&
+        k.externalSource?.type === 'turso_table' &&
+        k.externalSource.tableName?.trim() === tbl
+    );
+  }, [kpis, editingId, sourceTable]);
+
+  // Map indicatorKey -> other KPI cards already using that exact indicator on the same source
+  const assignedIndicatorMap = useMemo(() => {
+    const peers = sourceMode === 'url' ? sameUrlLinkedKpis : sameTableLinkedKpis;
+    const map: Record<string, KpiDefinition[]> = {};
+    for (const peer of peers) {
+      const key = peer.externalSource?.indicatorKey;
+      if (!key) continue;
+      if (!map[key]) map[key] = [];
+      map[key].push(peer);
+    }
+    return map;
+  }, [sourceMode, sameUrlLinkedKpis, sameTableLinkedKpis]);
+
+  const conflictingPeers = useMemo(() => {
+    const key = sourceIndicatorKey.trim();
+    if (!key) return [];
+    return assignedIndicatorMap[key] || [];
+  }, [assignedIndicatorMap, sourceIndicatorKey]);
 
   const filteredKpis = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -100,9 +209,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
   }, [kpis, search]);
 
+  const resetExternalSourceState = (ext?: KpiExternalSource) => {
+    setInspectFeedback(null);
+    lastAutoInspectedSourceRef.current = '';
+    if (!ext) {
+      setDiscoveredIndicators([]);
+      setSourceMode('none');
+      setSourceUrl('');
+      setSourceTable('');
+      setSourceIndicatorKey('');
+      setSourceIndicatorLabel('');
+      return;
+    }
+    setSourceMode(ext.type);
+    setSourceUrl(ext.appUrl || '');
+    setSourceTable(ext.tableName || '');
+    setSourceIndicatorKey(ext.indicatorKey || '');
+    setSourceIndicatorLabel(ext.indicatorLabel || '');
+    const cacheKey =
+      ext.type === 'url' && ext.appUrl
+        ? `url:${normalizeExternalUrl(ext.appUrl)}`
+        : ext.type === 'turso_table' && ext.tableName
+          ? `table:${ext.tableName.trim()}`
+          : '';
+    setDiscoveredIndicators(cacheKey ? discoveredCacheRef.current[cacheKey] || [] : []);
+  };
+
   const openAddForm = () => {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    resetExternalSourceState(undefined);
     setFormError('');
     setIsFormOpen(true);
   };
@@ -121,9 +257,211 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       numeratorLabel: kpi.numeratorLabel || '',
       denominatorLabel: kpi.denominatorLabel || '',
     });
+    resetExternalSourceState(kpi.externalSource);
     setFormError('');
     setIsFormOpen(true);
   };
+
+  const applyDiscoveredIndicators = (
+    indicators: DiscoveredIndicatorOption[],
+    options: { isRepeatedSource: boolean; labelPrefix: string; resetSelection?: boolean }
+  ) => {
+    setDiscoveredIndicators(indicators);
+
+    if (indicators.length === 1) {
+      setSourceIndicatorKey(indicators[0].key);
+      setSourceIndicatorLabel(indicators[0].label);
+      setInspectFeedback({
+        tone: 'success',
+        message: `تم اكتشاف مؤشر واحد (${indicators[0].label}) وربطه تلقائياً.`,
+      });
+      return;
+    }
+
+    // Multiple indicators: keep current key ONLY if it still exists in the discovered list
+    // and resetSelection was not explicitly requested; otherwise leave unselected so the user picks explicitly.
+    const keepCurrent =
+      !options.resetSelection &&
+      Boolean(sourceIndicatorKey) &&
+      indicators.some((i) => i.key === sourceIndicatorKey);
+    if (!keepCurrent) {
+      setSourceIndicatorKey('');
+      setSourceIndicatorLabel('');
+    }
+
+    setInspectFeedback({
+      tone: 'success',
+      message: options.isRepeatedSource
+        ? `تم اكتشاف ${indicators.length} مؤشر في هذا ${options.labelPrefix} المشترك. اختر المؤشر الخاص بهذا الكارت من القائمة أدناه.`
+        : `تم اكتشاف ${indicators.length} مؤشر متاح لاستخراج نسبة الالتزام النهائية. اختر المؤشر المطلوب لهذا الكارت أدناه.`,
+    });
+  };
+
+  const handleInspectUrl = async (
+    urlOverride?: string,
+    options?: { forceRefresh?: boolean; resetSelection?: boolean }
+  ) => {
+    const rawUrl = (urlOverride ?? sourceUrl).trim();
+    if (!rawUrl) {
+      setInspectFeedback({ tone: 'error', message: 'أدخل رابط التطبيق الخارجي أولاً.' });
+      return;
+    }
+
+    const norm = normalizeExternalUrl(rawUrl);
+    const cacheKey = `url:${norm}`;
+    const isRepeated = kpis.some(
+      (k) =>
+        k.id !== editingId &&
+        k.externalSource?.type === 'url' &&
+        k.externalSource.appUrl &&
+        normalizeExternalUrl(k.externalSource.appUrl) === norm
+    );
+
+    if (!options?.forceRefresh && discoveredCacheRef.current[cacheKey]?.length) {
+      applyDiscoveredIndicators(discoveredCacheRef.current[cacheKey], {
+        isRepeatedSource: isRepeated,
+        labelPrefix: 'الرابط',
+        resetSelection: options?.resetSelection,
+      });
+      return;
+    }
+
+    setInspectBusy(true);
+    setInspectFeedback(null);
+    const res = await inspectExternalAppUrl(rawUrl);
+    setInspectBusy(false);
+
+    if (!res.ok || !res.indicators) {
+      setDiscoveredIndicators([]);
+      setInspectFeedback({
+        tone: 'error',
+        message: res.error || 'تعذر قراءة المؤشرات من الرابط.',
+      });
+      return;
+    }
+
+    const finalUrl = res.resolvedUrl && res.resolvedUrl !== rawUrl ? res.resolvedUrl : rawUrl;
+    if (finalUrl !== sourceUrl.trim()) {
+      setSourceUrl(finalUrl);
+    }
+
+    discoveredCacheRef.current[cacheKey] = res.indicators;
+    const resolvedKey = `url:${normalizeExternalUrl(finalUrl)}`;
+    discoveredCacheRef.current[resolvedKey] = res.indicators;
+
+    applyDiscoveredIndicators(res.indicators, {
+      isRepeatedSource: isRepeated,
+      labelPrefix: 'الرابط',
+      resetSelection: options?.resetSelection,
+    });
+  };
+
+  const handleLoadTursoTables = async () => {
+    setInspectBusy(true);
+    setInspectFeedback(null);
+    const res = await listSharedTursoTablesClient();
+    setInspectBusy(false);
+
+    if (!res.ok) {
+      setInspectFeedback({
+        tone: 'error',
+        message: res.error || 'تعذر استعراض جداول Turso.',
+      });
+      return;
+    }
+
+    const tables = res.tables || [];
+    setTursoTables(tables);
+    if (tables.length === 0) {
+      setInspectFeedback({
+        tone: 'error',
+        message: 'لا توجد جداول لتطبيقات أخرى في قاعدة بيانات Turso حالياً.',
+      });
+      return;
+    }
+
+    const nextTable = sourceTable && tables.includes(sourceTable) ? sourceTable : tables[0];
+    setSourceTable(nextTable);
+    setInspectFeedback({
+      tone: 'success',
+      message: `تم العثور على ${tables.length} جدول في قاعدة بيانات Turso. اختر الجدول ثم اضغط «فحص الجدول».`,
+    });
+  };
+
+  const handleInspectTursoTable = async (
+    tableOverride?: string,
+    options?: { forceRefresh?: boolean }
+  ) => {
+    const targetTable = (tableOverride ?? sourceTable).trim();
+    if (!targetTable) {
+      setInspectFeedback({ tone: 'error', message: 'اختر جدولاً من قاعدة بيانات Turso أولاً.' });
+      return;
+    }
+
+    const cacheKey = `table:${targetTable}`;
+    const isRepeated = kpis.some(
+      (k) =>
+        k.id !== editingId &&
+        k.externalSource?.type === 'turso_table' &&
+        k.externalSource.tableName?.trim() === targetTable
+    );
+
+    if (!options?.forceRefresh && discoveredCacheRef.current[cacheKey]?.length) {
+      applyDiscoveredIndicators(discoveredCacheRef.current[cacheKey], {
+        isRepeatedSource: isRepeated,
+        labelPrefix: 'الجدول',
+      });
+      return;
+    }
+
+    setInspectBusy(true);
+    setInspectFeedback(null);
+    const res = await inspectSharedTursoTable(targetTable);
+    setInspectBusy(false);
+
+    if (!res.ok || !res.indicators) {
+      setDiscoveredIndicators([]);
+      setInspectFeedback({
+        tone: 'error',
+        message: res.error || 'تعذر استخراج نسب الالتزام من هذا الجدول.',
+      });
+      return;
+    }
+
+    discoveredCacheRef.current[cacheKey] = res.indicators;
+    applyDiscoveredIndicators(res.indicators, {
+      isRepeatedSource: isRepeated,
+      labelPrefix: 'الجدول',
+    });
+  };
+
+  // When a URL or Turso table already used in another KPI card is entered/reused,
+  // automatically load its indicators so the user immediately chooses which indicator belongs to this card.
+  useEffect(() => {
+    if (!isFormOpen) return;
+    if (sourceMode === 'url' && normalizedSourceUrl && sameUrlLinkedKpis.length > 0) {
+      const sig = `url:${normalizedSourceUrl}`;
+      if (lastAutoInspectedSourceRef.current === sig) return;
+      lastAutoInspectedSourceRef.current = sig;
+      void handleInspectUrl(sourceUrl);
+    } else if (
+      sourceMode === 'turso_table' &&
+      sourceTable.trim() &&
+      sameTableLinkedKpis.length > 0
+    ) {
+      const sig = `table:${sourceTable.trim()}`;
+      if (lastAutoInspectedSourceRef.current === sig) return;
+      lastAutoInspectedSourceRef.current = sig;
+      void handleInspectTursoTable(sourceTable.trim());
+    }
+  }, [
+    isFormOpen,
+    sourceMode,
+    normalizedSourceUrl,
+    sameUrlLinkedKpis.length,
+    sourceTable,
+    sameTableLinkedKpis.length,
+  ]);
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,6 +482,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
 
+    let externalSource: KpiExternalSource | undefined;
+    if (sourceMode === 'url') {
+      if (!sourceUrl.trim()) {
+        setFormError('يرجى إدخال رابط التطبيق الآخر أو التحويل إلى الإدخال اليدوي.');
+        return;
+      }
+      if (!sourceIndicatorKey.trim()) {
+        setFormError('يرجى فحص الرابط واختيار المؤشر المطلوب استخراج نسبة الالتزام منه.');
+        return;
+      }
+      externalSource = {
+        type: 'url',
+        appUrl: sourceUrl.trim(),
+        indicatorKey: sourceIndicatorKey.trim(),
+        indicatorLabel: sourceIndicatorLabel.trim() || undefined,
+      };
+    } else if (sourceMode === 'turso_table') {
+      if (!sourceTable.trim()) {
+        setFormError('يرجى اختيار جدول من قاعدة بيانات Turso المشتركة.');
+        return;
+      }
+      if (!sourceIndicatorKey.trim()) {
+        setFormError('يرجى فحص الجدول واختيار المؤشر المطلوب لهذا الكارت.');
+        return;
+      }
+      externalSource = {
+        type: 'turso_table',
+        tableName: sourceTable.trim(),
+        indicatorKey: sourceIndicatorKey.trim(),
+        indicatorLabel: sourceIndicatorLabel.trim() || undefined,
+      };
+    }
+
     const cleaned: Omit<KpiDefinition, 'id' | 'createdAt'> = {
       ...form,
       name: form.name.trim(),
@@ -155,6 +526,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       unit: form.unit.trim() || '%',
       numeratorLabel: form.numeratorLabel?.trim() || undefined,
       denominatorLabel: form.denominatorLabel?.trim() || undefined,
+      externalSource,
     };
 
     if (editingId) {
@@ -167,6 +539,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsFormOpen(false);
     setEditingId(null);
     setForm(EMPTY_FORM);
+    resetExternalSourceState(undefined);
   };
 
   const handleSaveOrganization = (e: React.FormEvent) => {
@@ -388,6 +761,435 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            {/* External Compliance Source Linking Section */}
+            <div className="pt-4 border-t border-slate-200 space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Link2 className="w-4 h-4 text-[#0D9488]" />
+                    <span>جلب نسبة الالتزام النهائية تلقائياً من تطبيق آخر (اختياري)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    عند ربط المؤشر برابط تطبيق خارجي أو جدول مشترك، تُجلب نسبة الالتزام النهائية تلقائياً دون إدخالها يدوياً، ويمكنك اختيار المؤشر المحدد إذا كان التطبيق الآخر يحتوي أكثر من مؤشر.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start sm:self-auto">
+                  {(
+                    [
+                      ['none', 'إدخال يدوي'],
+                      ['url', 'رابط تطبيق آخر'],
+                      ['turso_table', 'قاعدة Turso المشتركة'],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => {
+                        setSourceMode(mode);
+                        setInspectFeedback(null);
+                        setDiscoveredIndicators([]);
+                      }}
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        sourceMode === mode
+                          ? 'bg-white text-[#0D9488] shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {sourceMode === 'url' && (
+                <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                    <div className="md:col-span-9">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        رابط التطبيق الآخر (HTTPS أو رابط الـ API)
+                      </label>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={sourceUrl}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setSourceUrl(nextVal);
+                          const nextNorm = normalizeExternalUrl(nextVal);
+                          if (nextNorm !== normalizedSourceUrl) {
+                            setDiscoveredIndicators([]);
+                            setSourceIndicatorKey('');
+                            setSourceIndicatorLabel('');
+                            setInspectFeedback(null);
+                          }
+                        }}
+                        placeholder="https://other-app.vercel.app/api/kpis"
+                        className="w-full px-3.5 py-2 text-xs font-mono text-left bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700"
+                      />
+                    </div>
+                    <div className="md:col-span-3">
+                      <button
+                        type="button"
+                        disabled={inspectBusy}
+                        onClick={() => void handleInspectUrl(undefined, { forceRefresh: true })}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                        <span>{inspectBusy ? 'جاري الفحص...' : 'فحص الرابط'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick-pick already linked external app URLs (multi-KPI reuse) */}
+                  {existingLinkedUrls.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-slate-600">
+                        روابط تطبيقات مستخدمة في كروت أخرى (اضغط لإعادة استخدام الرابط واختيار مؤشر آخر منه):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {existingLinkedUrls.map((entry) => {
+                          const isSelected =
+                            normalizeExternalUrl(entry.url) === normalizedSourceUrl;
+                          return (
+                            <button
+                              key={entry.url}
+                              type="button"
+                              onClick={() => {
+                                setSourceUrl(entry.url);
+                                setSourceIndicatorKey('');
+                                setSourceIndicatorLabel('');
+                                lastAutoInspectedSourceRef.current = `url:${normalizeExternalUrl(entry.url)}`;
+                                void handleInspectUrl(entry.url, { resetSelection: true });
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border transition-colors ${
+                                isSelected
+                                  ? 'bg-sky-50 border-[#0284C7] text-sky-900 font-semibold'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:border-sky-300 hover:bg-sky-50/40'
+                              }`}
+                            >
+                              <Link2 className="w-3 h-3 text-[#0284C7] shrink-0" />
+                              <span dir="ltr" className="font-mono max-w-[230px] truncate">
+                                {entry.url}
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                ({entry.count} كارت)
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Repeated URL notice when the same URL is linked to other KPI cards */}
+                  {sameUrlLinkedKpis.length > 0 && (
+                    <div className="flex items-start gap-2 text-xs px-3 py-2.5 rounded-lg bg-sky-50/80 border border-sky-200 text-sky-900">
+                      <AlertCircle className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <div className="font-semibold">
+                          هذا الرابط مُستخدم بالفعل في {sameUrlLinkedKpis.length} كارت آخر — اختر المؤشر المخصص لهذا الكارت:
+                        </div>
+                        <div className="text-[11px] text-sky-800/90">
+                          المرتبط حالياً:{' '}
+                          {sameUrlLinkedKpis
+                            .map(
+                              (peer) =>
+                                `${peer.policyCode} (${peer.externalSource?.indicatorLabel || peer.externalSource?.indicatorKey})`
+                            )
+                            .join(' · ')}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {inspectFeedback && (
+                    <div
+                      className={`text-xs px-3 py-2 rounded-lg border ${
+                        inspectFeedback.tone === 'success'
+                          ? 'bg-teal-50/70 border-teal-200 text-teal-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {inspectFeedback.message}
+                    </div>
+                  )}
+
+                  {discoveredIndicators.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        اختر المؤشر المقصود لهذا الكارت (نسبة الالتزام النهائية)
+                        <span className="text-rose-600 mr-1">*</span>
+                      </label>
+                      <select
+                        value={sourceIndicatorKey}
+                        onChange={(e) => {
+                          const key = e.target.value;
+                          setSourceIndicatorKey(key);
+                          const match = discoveredIndicators.find((i) => i.key === key);
+                          setSourceIndicatorLabel(match ? match.label : '');
+                        }}
+                        className={`w-full px-3 py-2.5 text-xs font-medium bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700 ${
+                          !sourceIndicatorKey
+                            ? 'border-[#0284C7] ring-1 ring-sky-200'
+                            : 'border-slate-300'
+                        }`}
+                      >
+                        {discoveredIndicators.length > 1 && (
+                          <option value="">— اختر المؤشر المخصص لهذا الكارت —</option>
+                        )}
+                        {discoveredIndicators.map((ind) => {
+                          const assignedPeers = assignedIndicatorMap[ind.key] || [];
+                          const assignedSuffix =
+                            assignedPeers.length > 0
+                              ? ` [مرتبط بكارت: ${assignedPeers.map((p) => p.policyCode).join('، ')}]`
+                              : '';
+                          return (
+                            <option key={ind.key} value={ind.key}>
+                              {ind.label} — نسبة الالتزام: {formatNumber(ind.value, 1)}%
+                              {ind.matchedPeriod ? ` (${ind.matchedPeriod})` : ''}
+                              {assignedSuffix}
+                            </option>
+                          );
+                        })}
+                      </select>
+
+                      {sourceIndicatorKey && conflictingPeers.length === 0 && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-teal-700 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>تم تحديد المؤشر لهذا الكارت بنجاح، وسيتم جلب نسبته تلقائياً.</span>
+                        </div>
+                      )}
+
+                      {conflictingPeers.length > 0 && (
+                        <div className="flex items-start gap-1.5 text-[11px] px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <span>
+                            تنبيه: نفس هذا المؤشر مرتبط بالفعل بكارت آخر (
+                            {conflictingPeers
+                              .map((p) => `${p.name} - ${p.policyCode}`)
+                              .join('، ')}
+                            ). إذا كان هذا الكارت يقيس مؤشراً مختلفاً من نفس الرابط، اختر المؤشر الآخر من القائمة.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        معرّف المؤشر في المصدر
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={sourceIndicatorKey}
+                        onChange={(e) => setSourceIndicatorKey(e.target.value)}
+                        placeholder="يُملأ تلقائياً بعد اختيار المؤشر"
+                        className="w-full px-3 py-2 text-xs font-mono text-left bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        اسم العرض للمصدر (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={sourceIndicatorLabel}
+                        onChange={(e) => setSourceIndicatorLabel(e.target.value)}
+                        placeholder="مثال: تطبيق نظافة الأيدي"
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {sourceMode === 'turso_table' && (
+                <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                    <div className="md:col-span-6">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        اسم الجدول في قاعدة بيانات Turso المشتركة
+                      </label>
+                      {tursoTables.length > 0 ? (
+                        <select
+                          value={sourceTable}
+                          onChange={(e) => {
+                            const tbl = e.target.value;
+                            setSourceTable(tbl);
+                            setDiscoveredIndicators([]);
+                            setSourceIndicatorKey('');
+                            setSourceIndicatorLabel('');
+                          }}
+                          className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                        >
+                          {tursoTables.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={sourceTable}
+                          onChange={(e) => {
+                            setSourceTable(e.target.value);
+                            setDiscoveredIndicators([]);
+                            setSourceIndicatorKey('');
+                            setSourceIndicatorLabel('');
+                          }}
+                          placeholder="اضغط «استعراض الجداول» أو اكتب اسم الجدول"
+                          className="w-full px-3 py-2 text-xs font-mono text-left bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                        />
+                      )}
+                    </div>
+                    <div className="md:col-span-3">
+                      <button
+                        type="button"
+                        disabled={inspectBusy}
+                        onClick={() => void handleLoadTursoTables()}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <Database className="w-3.5 h-3.5" />
+                        <span>استعراض الجداول</span>
+                      </button>
+                    </div>
+                    <div className="md:col-span-3">
+                      <button
+                        type="button"
+                        disabled={inspectBusy || !sourceTable.trim()}
+                        onClick={() =>
+                          void handleInspectTursoTable(undefined, { forceRefresh: true })
+                        }
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>{inspectBusy ? 'جاري الفحص...' : 'فحص الجدول'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {sameTableLinkedKpis.length > 0 && (
+                    <div className="flex items-start gap-2 text-xs px-3 py-2.5 rounded-lg bg-sky-50/80 border border-sky-200 text-sky-900">
+                      <AlertCircle className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <div className="font-semibold">
+                          هذا الجدول مُستخدم بالفعل في {sameTableLinkedKpis.length} كارت آخر — اختر المؤشر المخصص لهذا الكارت:
+                        </div>
+                        <div className="text-[11px] text-sky-800/90">
+                          المرتبط حالياً:{' '}
+                          {sameTableLinkedKpis
+                            .map(
+                              (peer) =>
+                                `${peer.policyCode} (${peer.externalSource?.indicatorLabel || peer.externalSource?.indicatorKey})`
+                            )
+                            .join(' · ')}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {inspectFeedback && (
+                    <div
+                      className={`text-xs px-3 py-2 rounded-lg border ${
+                        inspectFeedback.tone === 'success'
+                          ? 'bg-teal-50/70 border-teal-200 text-teal-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {inspectFeedback.message}
+                    </div>
+                  )}
+
+                  {discoveredIndicators.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        اختر المؤشر المقصود داخل الجدول (نسبة الالتزام النهائية)
+                        <span className="text-rose-600 mr-1">*</span>
+                      </label>
+                      <select
+                        value={sourceIndicatorKey}
+                        onChange={(e) => {
+                          const key = e.target.value;
+                          setSourceIndicatorKey(key);
+                          const match = discoveredIndicators.find((i) => i.key === key);
+                          setSourceIndicatorLabel(match ? match.label : '');
+                        }}
+                        className={`w-full px-3 py-2.5 text-xs font-medium bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700 ${
+                          !sourceIndicatorKey
+                            ? 'border-[#0284C7] ring-1 ring-sky-200'
+                            : 'border-slate-300'
+                        }`}
+                      >
+                        {discoveredIndicators.length > 1 && (
+                          <option value="">— اختر المؤشر المخصص لهذا الكارت —</option>
+                        )}
+                        {discoveredIndicators.map((ind) => {
+                          const assignedPeers = assignedIndicatorMap[ind.key] || [];
+                          const assignedSuffix =
+                            assignedPeers.length > 0
+                              ? ` [مرتبط بكارت: ${assignedPeers.map((p) => p.policyCode).join('، ')}]`
+                              : '';
+                          return (
+                            <option key={ind.key} value={ind.key}>
+                              {ind.label} — نسبة الالتزام: {formatNumber(ind.value, 1)}%
+                              {ind.matchedPeriod ? ` (${ind.matchedPeriod})` : ''}
+                              {assignedSuffix}
+                            </option>
+                          );
+                        })}
+                      </select>
+
+                      {conflictingPeers.length > 0 && (
+                        <div className="flex items-start gap-1.5 text-[11px] px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <span>
+                            تنبيه: نفس هذا المؤشر مرتبط بالفعل بكارت آخر (
+                            {conflictingPeers
+                              .map((p) => `${p.name} - ${p.policyCode}`)
+                              .join('، ')}
+                            ). اختر مؤشراً مختلفاً إذا كان هذا الكارت يقيس مؤشراً آخر.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        معرّف المؤشر في الجدول
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={sourceIndicatorKey}
+                        onChange={(e) => setSourceIndicatorKey(e.target.value)}
+                        placeholder="يُملأ تلقائياً بعد اختيار المؤشر"
+                        className="w-full px-3 py-2 text-xs font-mono text-left bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        اسم العرض للمصدر (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={sourceIndicatorLabel}
+                        onChange={(e) => setSourceIndicatorLabel(e.target.value)}
+                        placeholder="مثال: جدول متابعة الالتزام"
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
               <button
                 type="button"
@@ -445,6 +1247,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <h3 className="text-sm font-bold text-slate-900 mt-1 leading-snug">
                         {kpi.name}
                       </h3>
+                      {kpi.externalSource && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-[#0284C7] mt-1">
+                          <Link2 className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            جلب تلقائي ·{' '}
+                            {kpi.externalSource.indicatorLabel ||
+                              kpi.externalSource.tableName ||
+                              kpi.externalSource.indicatorKey}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -531,6 +1344,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <td className="py-4 px-4">
                         <div className="font-semibold text-slate-900">{kpi.name}</div>
                         <div className="text-xs text-slate-500 mt-1">{kpi.department}</div>
+                        {kpi.externalSource && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-[#0284C7] mt-1.5">
+                            <Link2 className="w-3 h-3 shrink-0" />
+                            <span className="truncate max-w-[240px]">
+                              مصدر تلقائي ·{' '}
+                              {kpi.externalSource.indicatorLabel ||
+                                kpi.externalSource.tableName ||
+                                kpi.externalSource.indicatorKey}
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="py-4 px-4 text-xs text-slate-600 leading-relaxed">
                         {kpi.definition}
