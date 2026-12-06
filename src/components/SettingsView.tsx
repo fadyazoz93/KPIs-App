@@ -1,37 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
-  CheckCircle2,
+  Check,
   CloudDownload,
   CloudUpload,
+  Copy,
   Database,
   Download,
   Edit2,
-  Globe,
   Image as ImageIcon,
-  Link2,
   Plus,
-  RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import {
   KpiDefinition,
-  KpiExternalSource,
   KpiPolarity,
+  KpiReceiveMode,
   MonthlyRecordsMap,
   OrganizationSettings,
 } from '../types/kpi';
-import {
-  DiscoveredIndicatorOption,
-  inspectExternalAppUrl,
-  inspectSharedTursoTable,
-  listSharedTursoTablesClient,
-} from '../services/externalSource';
-import { formatNumber } from '../utils/kpiHelpers';
 import { DriveLogoImage } from './DriveLogoImage';
 
 interface SettingsViewProps {
@@ -66,18 +57,8 @@ const EMPTY_FORM: Omit<KpiDefinition, 'id' | 'createdAt'> = {
   unit: '%',
   numeratorLabel: '',
   denominatorLabel: '',
-};
-
-const normalizeExternalUrl = (raw: string): string => {
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    const pathname = parsed.pathname.replace(/\/+$/, '');
-    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${pathname}${parsed.search}`;
-  } catch {
-    return trimmed.replace(/\/+$/, '').toLowerCase();
-  }
+  receiveMode: 'manual',
+  sourceAppName: '',
 };
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -108,94 +89,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [orgForm, setOrgForm] = useState<OrganizationSettings>(organization);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // External compliance source linking state (inside KPI Add/Edit form)
-  const [sourceMode, setSourceMode] = useState<'none' | 'url' | 'turso_table'>('none');
-  const [sourceUrl, setSourceUrl] = useState('');
-  const [sourceTable, setSourceTable] = useState('');
-  const [sourceIndicatorKey, setSourceIndicatorKey] = useState('');
-  const [sourceIndicatorLabel, setSourceIndicatorLabel] = useState('');
-  const [discoveredIndicators, setDiscoveredIndicators] = useState<DiscoveredIndicatorOption[]>([]);
-  const [tursoTables, setTursoTables] = useState<string[]>([]);
-  const [inspectBusy, setInspectBusy] = useState(false);
-  const [inspectFeedback, setInspectFeedback] = useState<{
-    tone: 'success' | 'error';
-    message: string;
-    suggestTurso?: boolean;
-  } | null>(null);
-  const discoveredCacheRef = useRef<Record<string, DiscoveredIndicatorOption[]>>({});
-  const lastAutoInspectedSourceRef = useRef<string>('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [ingestSnippetTab, setIngestSnippetTab] = useState<'single' | 'batch' | 'fetch'>('single');
+
+  const ingestEndpointUrl = useMemo(() => {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}/api/ingest`;
+    }
+    return '/api/ingest';
+  }, []);
+
+  const copyToClipboard = async (text: string, key: string, successLabel: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+      onNotify(successLabel);
+    } catch {
+      onNotify('تعذر النسخ التلقائي، يرجى النسخ يدوياً.', 'error');
+    }
+  };
 
   useEffect(() => {
     setOrgForm(organization);
   }, [organization]);
-
-  const normalizedSourceUrl = useMemo(() => normalizeExternalUrl(sourceUrl), [sourceUrl]);
-
-  // Unique external URLs already linked to other KPI cards (for quick reuse without retyping)
-  const existingLinkedUrls = useMemo(() => {
-    const map = new Map<string, { url: string; count: number; labels: string[] }>();
-    for (const k of kpis) {
-      if (k.id === editingId) continue;
-      if (k.externalSource?.type !== 'url' || !k.externalSource.appUrl) continue;
-      const norm = normalizeExternalUrl(k.externalSource.appUrl);
-      if (!norm) continue;
-      const existing = map.get(norm);
-      if (existing) {
-        existing.count += 1;
-        existing.labels.push(k.policyCode);
-      } else {
-        map.set(norm, {
-          url: k.externalSource.appUrl,
-          count: 1,
-          labels: [k.policyCode],
-        });
-      }
-    }
-    return Array.from(map.values());
-  }, [kpis, editingId]);
-
-  // Other KPI cards sharing the exact same URL as the currently entered URL
-  const sameUrlLinkedKpis = useMemo(() => {
-    if (!normalizedSourceUrl) return [];
-    return kpis.filter(
-      (k) =>
-        k.id !== editingId &&
-        k.externalSource?.type === 'url' &&
-        k.externalSource.appUrl &&
-        normalizeExternalUrl(k.externalSource.appUrl) === normalizedSourceUrl
-    );
-  }, [kpis, editingId, normalizedSourceUrl]);
-
-  // Other KPI cards sharing the exact same Turso table
-  const sameTableLinkedKpis = useMemo(() => {
-    const tbl = sourceTable.trim();
-    if (!tbl) return [];
-    return kpis.filter(
-      (k) =>
-        k.id !== editingId &&
-        k.externalSource?.type === 'turso_table' &&
-        k.externalSource.tableName?.trim() === tbl
-    );
-  }, [kpis, editingId, sourceTable]);
-
-  // Map indicatorKey -> other KPI cards already using that exact indicator on the same source
-  const assignedIndicatorMap = useMemo(() => {
-    const peers = sourceMode === 'url' ? sameUrlLinkedKpis : sameTableLinkedKpis;
-    const map: Record<string, KpiDefinition[]> = {};
-    for (const peer of peers) {
-      const key = peer.externalSource?.indicatorKey;
-      if (!key) continue;
-      if (!map[key]) map[key] = [];
-      map[key].push(peer);
-    }
-    return map;
-  }, [sourceMode, sameUrlLinkedKpis, sameTableLinkedKpis]);
-
-  const conflictingPeers = useMemo(() => {
-    const key = sourceIndicatorKey.trim();
-    if (!key) return [];
-    return assignedIndicatorMap[key] || [];
-  }, [assignedIndicatorMap, sourceIndicatorKey]);
 
   const filteredKpis = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -210,36 +127,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
   }, [kpis, search]);
 
-  const resetExternalSourceState = (ext?: KpiExternalSource) => {
-    setInspectFeedback(null);
-    lastAutoInspectedSourceRef.current = '';
-    if (!ext) {
-      setDiscoveredIndicators([]);
-      setSourceMode('none');
-      setSourceUrl('');
-      setSourceTable('');
-      setSourceIndicatorKey('');
-      setSourceIndicatorLabel('');
-      return;
-    }
-    setSourceMode(ext.type);
-    setSourceUrl(ext.appUrl || '');
-    setSourceTable(ext.tableName || '');
-    setSourceIndicatorKey(ext.indicatorKey || '');
-    setSourceIndicatorLabel(ext.indicatorLabel || '');
-    const cacheKey =
-      ext.type === 'url' && ext.appUrl
-        ? `url:${normalizeExternalUrl(ext.appUrl)}`
-        : ext.type === 'turso_table' && ext.tableName
-          ? `table:${ext.tableName.trim()}`
-          : '';
-    setDiscoveredIndicators(cacheKey ? discoveredCacheRef.current[cacheKey] || [] : []);
-  };
-
   const openAddForm = () => {
     setEditingId(null);
     setForm(EMPTY_FORM);
-    resetExternalSourceState(undefined);
     setFormError('');
     setIsFormOpen(true);
   };
@@ -257,213 +147,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       unit: kpi.unit || '%',
       numeratorLabel: kpi.numeratorLabel || '',
       denominatorLabel: kpi.denominatorLabel || '',
+      receiveMode: kpi.receiveMode || 'manual',
+      sourceAppName: kpi.sourceAppName || '',
     });
-    resetExternalSourceState(kpi.externalSource);
     setFormError('');
     setIsFormOpen(true);
   };
 
-  const applyDiscoveredIndicators = (
-    indicators: DiscoveredIndicatorOption[],
-    options: { isRepeatedSource: boolean; labelPrefix: string; resetSelection?: boolean }
-  ) => {
-    setDiscoveredIndicators(indicators);
-
-    if (indicators.length === 1) {
-      setSourceIndicatorKey(indicators[0].key);
-      setSourceIndicatorLabel(indicators[0].label);
-      setInspectFeedback({
-        tone: 'success',
-        message: `تم اكتشاف مؤشر واحد (${indicators[0].label}) وربطه تلقائياً.`,
-      });
-      return;
+  const buildCardPushPayload = (policyCode: string, sourceApp?: string) => {
+    const code = (policyCode || 'KPI-01').trim().toUpperCase();
+    const now = new Date();
+    const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const payload: Record<string, unknown> = {
+      policyCode: code,
+      period: currentPeriod,
+      value: 92.5,
+    };
+    if (sourceApp?.trim()) {
+      payload.sourceApp = sourceApp.trim();
     }
-
-    // Multiple indicators: keep current key ONLY if it still exists in the discovered list
-    // and resetSelection was not explicitly requested; otherwise leave unselected so the user picks explicitly.
-    const keepCurrent =
-      !options.resetSelection &&
-      Boolean(sourceIndicatorKey) &&
-      indicators.some((i) => i.key === sourceIndicatorKey);
-    if (!keepCurrent) {
-      setSourceIndicatorKey('');
-      setSourceIndicatorLabel('');
-    }
-
-    setInspectFeedback({
-      tone: 'success',
-      message: options.isRepeatedSource
-        ? `تم اكتشاف ${indicators.length} مؤشر في هذا ${options.labelPrefix} المشترك. اختر المؤشر الخاص بهذا الكارت من القائمة أدناه.`
-        : `تم اكتشاف ${indicators.length} مؤشر متاح لاستخراج نسبة الالتزام النهائية. اختر المؤشر المطلوب لهذا الكارت أدناه.`,
-    });
+    return JSON.stringify(payload, null, 2);
   };
 
-  const handleInspectUrl = async (
-    urlOverride?: string,
-    options?: { forceRefresh?: boolean; resetSelection?: boolean }
-  ) => {
-    const rawUrl = (urlOverride ?? sourceUrl).trim();
-    if (!rawUrl) {
-      setInspectFeedback({ tone: 'error', message: 'أدخل رابط التطبيق الخارجي أولاً.' });
-      return;
-    }
-
-    const norm = normalizeExternalUrl(rawUrl);
-    const cacheKey = `url:${norm}`;
-    const isRepeated = kpis.some(
-      (k) =>
-        k.id !== editingId &&
-        k.externalSource?.type === 'url' &&
-        k.externalSource.appUrl &&
-        normalizeExternalUrl(k.externalSource.appUrl) === norm
-    );
-
-    if (!options?.forceRefresh && discoveredCacheRef.current[cacheKey]?.length) {
-      applyDiscoveredIndicators(discoveredCacheRef.current[cacheKey], {
-        isRepeatedSource: isRepeated,
-        labelPrefix: 'الرابط',
-        resetSelection: options?.resetSelection,
-      });
-      return;
-    }
-
-    setInspectBusy(true);
-    setInspectFeedback(null);
-    const res = await inspectExternalAppUrl(rawUrl);
-    setInspectBusy(false);
-
-    if (!res.ok || !res.indicators) {
-      setDiscoveredIndicators([]);
-      setInspectFeedback({
-        tone: 'error',
-        message: res.error || 'تعذر قراءة المؤشرات من الرابط.',
-        suggestTurso: res.suggestTurso || res.authRequired,
-      });
-      return;
-    }
-
-    const finalUrl = res.resolvedUrl && res.resolvedUrl !== rawUrl ? res.resolvedUrl : rawUrl;
-    if (finalUrl !== sourceUrl.trim()) {
-      setSourceUrl(finalUrl);
-    }
-
-    discoveredCacheRef.current[cacheKey] = res.indicators;
-    const resolvedKey = `url:${normalizeExternalUrl(finalUrl)}`;
-    discoveredCacheRef.current[resolvedKey] = res.indicators;
-
-    applyDiscoveredIndicators(res.indicators, {
-      isRepeatedSource: isRepeated,
-      labelPrefix: 'الرابط',
-      resetSelection: options?.resetSelection,
-    });
+  const buildCardFetchSnippet = (policyCode: string, sourceApp?: string) => {
+    const code = (policyCode || 'KPI-01').trim().toUpperCase();
+    const now = new Date();
+    const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    return `await fetch('${ingestEndpointUrl}', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify({\n    policyCode: '${code}',\n    period: '${currentPeriod}',\n    value: finalComplianceRate,${sourceApp?.trim() ? `\n    sourceApp: '${sourceApp.trim().replace(/'/g, "\\'")}',` : ''}\n  }),\n});`;
   };
-
-  const handleLoadTursoTables = async () => {
-    setInspectBusy(true);
-    setInspectFeedback(null);
-    const res = await listSharedTursoTablesClient();
-    setInspectBusy(false);
-
-    if (!res.ok) {
-      setInspectFeedback({
-        tone: 'error',
-        message: res.error || 'تعذر استعراض جداول Turso.',
-      });
-      return;
-    }
-
-    const tables = res.tables || [];
-    setTursoTables(tables);
-    if (tables.length === 0) {
-      setInspectFeedback({
-        tone: 'error',
-        message: 'لا توجد جداول لتطبيقات أخرى في قاعدة بيانات Turso حالياً.',
-      });
-      return;
-    }
-
-    const nextTable = sourceTable && tables.includes(sourceTable) ? sourceTable : tables[0];
-    setSourceTable(nextTable);
-    setInspectFeedback({
-      tone: 'success',
-      message: `تم العثور على ${tables.length} جدول في قاعدة بيانات Turso. اختر الجدول ثم اضغط «فحص الجدول».`,
-    });
-  };
-
-  const handleInspectTursoTable = async (
-    tableOverride?: string,
-    options?: { forceRefresh?: boolean }
-  ) => {
-    const targetTable = (tableOverride ?? sourceTable).trim();
-    if (!targetTable) {
-      setInspectFeedback({ tone: 'error', message: 'اختر جدولاً من قاعدة بيانات Turso أولاً.' });
-      return;
-    }
-
-    const cacheKey = `table:${targetTable}`;
-    const isRepeated = kpis.some(
-      (k) =>
-        k.id !== editingId &&
-        k.externalSource?.type === 'turso_table' &&
-        k.externalSource.tableName?.trim() === targetTable
-    );
-
-    if (!options?.forceRefresh && discoveredCacheRef.current[cacheKey]?.length) {
-      applyDiscoveredIndicators(discoveredCacheRef.current[cacheKey], {
-        isRepeatedSource: isRepeated,
-        labelPrefix: 'الجدول',
-      });
-      return;
-    }
-
-    setInspectBusy(true);
-    setInspectFeedback(null);
-    const res = await inspectSharedTursoTable(targetTable);
-    setInspectBusy(false);
-
-    if (!res.ok || !res.indicators) {
-      setDiscoveredIndicators([]);
-      setInspectFeedback({
-        tone: 'error',
-        message: res.error || 'تعذر استخراج نسب الالتزام من هذا الجدول.',
-      });
-      return;
-    }
-
-    discoveredCacheRef.current[cacheKey] = res.indicators;
-    applyDiscoveredIndicators(res.indicators, {
-      isRepeatedSource: isRepeated,
-      labelPrefix: 'الجدول',
-    });
-  };
-
-  // When a URL or Turso table already used in another KPI card is entered/reused,
-  // automatically load its indicators so the user immediately chooses which indicator belongs to this card.
-  useEffect(() => {
-    if (!isFormOpen) return;
-    if (sourceMode === 'url' && normalizedSourceUrl && sameUrlLinkedKpis.length > 0) {
-      const sig = `url:${normalizedSourceUrl}`;
-      if (lastAutoInspectedSourceRef.current === sig) return;
-      lastAutoInspectedSourceRef.current = sig;
-      void handleInspectUrl(sourceUrl);
-    } else if (
-      sourceMode === 'turso_table' &&
-      sourceTable.trim() &&
-      sameTableLinkedKpis.length > 0
-    ) {
-      const sig = `table:${sourceTable.trim()}`;
-      if (lastAutoInspectedSourceRef.current === sig) return;
-      lastAutoInspectedSourceRef.current = sig;
-      void handleInspectTursoTable(sourceTable.trim());
-    }
-  }, [
-    isFormOpen,
-    sourceMode,
-    normalizedSourceUrl,
-    sameUrlLinkedKpis.length,
-    sourceTable,
-    sameTableLinkedKpis.length,
-  ]);
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -484,38 +195,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
 
-    let externalSource: KpiExternalSource | undefined;
-    if (sourceMode === 'url') {
-      if (!sourceUrl.trim()) {
-        setFormError('يرجى إدخال رابط التطبيق الآخر أو التحويل إلى الإدخال اليدوي.');
-        return;
-      }
-      if (!sourceIndicatorKey.trim()) {
-        setFormError('يرجى فحص الرابط واختيار المؤشر المطلوب استخراج نسبة الالتزام منه.');
-        return;
-      }
-      externalSource = {
-        type: 'url',
-        appUrl: sourceUrl.trim(),
-        indicatorKey: sourceIndicatorKey.trim(),
-        indicatorLabel: sourceIndicatorLabel.trim() || undefined,
-      };
-    } else if (sourceMode === 'turso_table') {
-      if (!sourceTable.trim()) {
-        setFormError('يرجى اختيار جدول من قاعدة بيانات Turso المشتركة.');
-        return;
-      }
-      if (!sourceIndicatorKey.trim()) {
-        setFormError('يرجى فحص الجدول واختيار المؤشر المطلوب لهذا الكارت.');
-        return;
-      }
-      externalSource = {
-        type: 'turso_table',
-        tableName: sourceTable.trim(),
-        indicatorKey: sourceIndicatorKey.trim(),
-        indicatorLabel: sourceIndicatorLabel.trim() || undefined,
-      };
-    }
+    const receiveMode: KpiReceiveMode = form.receiveMode === 'auto_push' ? 'auto_push' : 'manual';
 
     const cleaned: Omit<KpiDefinition, 'id' | 'createdAt'> = {
       ...form,
@@ -528,7 +208,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       unit: form.unit.trim() || '%',
       numeratorLabel: form.numeratorLabel?.trim() || undefined,
       denominatorLabel: form.denominatorLabel?.trim() || undefined,
-      externalSource,
+      receiveMode,
+      sourceAppName: receiveMode === 'auto_push' ? form.sourceAppName?.trim() || undefined : undefined,
     };
 
     if (editingId) {
@@ -541,7 +222,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsFormOpen(false);
     setEditingId(null);
     setForm(EMPTY_FORM);
-    resetExternalSourceState(undefined);
   };
 
   const handleSaveOrganization = (e: React.FormEvent) => {
@@ -763,37 +443,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            {/* External Compliance Source Linking Section */}
+            {/* External Push Reception Config Section */}
             <div className="pt-4 border-t border-slate-200 space-y-3.5">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                    <Link2 className="w-4 h-4 text-[#0D9488]" />
-                    <span>جلب نسبة الالتزام النهائية تلقائياً من تطبيق آخر (اختياري)</span>
+                    <Send className="w-4 h-4 text-[#0D9488]" />
+                    <span>طريقة تسكين النسبة الشهرية لهذا الكارت</span>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    عند ربط المؤشر برابط تطبيق خارجي أو جدول مشترك، تُجلب نسبة الالتزام النهائية تلقائياً دون إدخالها يدوياً، ويمكنك اختيار المؤشر المحدد إذا كان التطبيق الآخر يحتوي أكثر من مؤشر.
+                    يمكن للتطبيقات الأخرى تصدير النتيجة النهائية مباشرة إلى رابط هذا التطبيق لتُسكَّن تلقائياً في الشهر والكارت المطابق لكود السياسة.
                   </p>
                 </div>
 
                 <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start sm:self-auto">
                   {(
                     [
-                      ['none', 'إدخال يدوي'],
-                      ['url', 'رابط تطبيق آخر'],
-                      ['turso_table', 'قاعدة Turso المشتركة'],
+                      ['manual', 'إدخال يدوي'],
+                      ['auto_push', 'استقبال تلقائي من تطبيق آخر'],
                     ] as const
                   ).map(([mode, label]) => (
                     <button
                       key={mode}
                       type="button"
-                      onClick={() => {
-                        setSourceMode(mode);
-                        setInspectFeedback(null);
-                        setDiscoveredIndicators([]);
-                      }}
-                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                        sourceMode === mode
+                      onClick={() => setForm({ ...form, receiveMode: mode })}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        (form.receiveMode || 'manual') === mode
                           ? 'bg-white text-[#0D9488] shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
@@ -804,405 +479,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              {sourceMode === 'url' && (
-                <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-                    <div className="md:col-span-9">
+              {form.receiveMode === 'auto_push' && (
+                <div className="p-4 rounded-xl bg-sky-50/50 border border-sky-200/80 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        رابط التطبيق الآخر (HTTPS أو رابط الـ API)
+                        اسم التطبيق المُصدِّر (اختياري)
                       </label>
                       <input
-                        type="url"
-                        dir="ltr"
-                        value={sourceUrl}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
-                          setSourceUrl(nextVal);
-                          const nextNorm = normalizeExternalUrl(nextVal);
-                          if (nextNorm !== normalizedSourceUrl) {
-                            setDiscoveredIndicators([]);
-                            setSourceIndicatorKey('');
-                            setSourceIndicatorLabel('');
-                            setInspectFeedback(null);
-                          }
-                        }}
-                        placeholder="https://other-app.vercel.app/api/kpis"
-                        className="w-full px-3.5 py-2 text-xs font-mono text-left bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700"
+                        type="text"
+                        value={form.sourceAppName || ''}
+                        onChange={(e) => setForm({ ...form, sourceAppName: e.target.value })}
+                        placeholder="مثال: تطبيق نظافة الأيدي WHO"
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700"
                       />
                     </div>
-                    <div className="md:col-span-3">
-                      <button
-                        type="button"
-                        disabled={inspectBusy}
-                        onClick={() => void handleInspectUrl(undefined, { forceRefresh: true })}
-                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
-                      >
-                        <Globe className="w-3.5 h-3.5" />
-                        <span>{inspectBusy ? 'جاري الفحص...' : 'فحص الرابط'}</span>
-                      </button>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        كود الربط المستخدم عند التصدير
+                      </label>
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg">
+                        <span dir="ltr" className="text-xs font-mono font-bold text-[#0D9488]">
+                          {(form.policyCode || 'KPI-01').trim().toUpperCase()}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          يُسكَّن تلقائياً دون إدخال يدوي
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Quick-pick already linked external app URLs (multi-KPI reuse) */}
-                  {existingLinkedUrls.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-semibold text-slate-600">
-                        روابط تطبيقات مستخدمة في كروت أخرى (اضغط لإعادة استخدام الرابط واختيار مؤشر آخر منه):
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {existingLinkedUrls.map((entry) => {
-                          const isSelected =
-                            normalizeExternalUrl(entry.url) === normalizedSourceUrl;
-                          return (
-                            <button
-                              key={entry.url}
-                              type="button"
-                              onClick={() => {
-                                setSourceUrl(entry.url);
-                                setSourceIndicatorKey('');
-                                setSourceIndicatorLabel('');
-                                lastAutoInspectedSourceRef.current = `url:${normalizeExternalUrl(entry.url)}`;
-                                void handleInspectUrl(entry.url, { resetSelection: true });
-                              }}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-lg border transition-colors ${
-                                isSelected
-                                  ? 'bg-sky-50 border-[#0284C7] text-sky-900 font-semibold'
-                                  : 'bg-white border-slate-200 text-slate-700 hover:border-sky-300 hover:bg-sky-50/40'
-                              }`}
-                            >
-                              <Link2 className="w-3 h-3 text-[#0284C7] shrink-0" />
-                              <span dir="ltr" className="font-mono max-w-[230px] truncate">
-                                {entry.url}
-                              </span>
-                              <span className="text-[10px] text-slate-500">
-                                ({entry.count} كارت)
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Repeated URL notice when the same URL is linked to other KPI cards */}
-                  {sameUrlLinkedKpis.length > 0 && (
-                    <div className="flex items-start gap-2 text-xs px-3 py-2.5 rounded-lg bg-sky-50/80 border border-sky-200 text-sky-900">
-                      <AlertCircle className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
-                      <div className="space-y-1">
-                        <div className="font-semibold">
-                          هذا الرابط مُستخدم بالفعل في {sameUrlLinkedKpis.length} كارت آخر — اختر المؤشر المخصص لهذا الكارت:
-                        </div>
-                        <div className="text-[11px] text-sky-800/90">
-                          المرتبط حالياً:{' '}
-                          {sameUrlLinkedKpis
-                            .map(
-                              (peer) =>
-                                `${peer.policyCode} (${peer.externalSource?.indicatorLabel || peer.externalSource?.indicatorKey})`
-                            )
-                            .join(' · ')}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {inspectFeedback && (
-                    <div
-                      className={`text-xs px-3 py-2.5 rounded-lg border space-y-2 ${
-                        inspectFeedback.tone === 'success'
-                          ? 'bg-teal-50/70 border-teal-200 text-teal-900'
-                          : 'bg-rose-50 border-rose-200 text-rose-800'
-                      }`}
-                    >
-                      <div>{inspectFeedback.message}</div>
-                      {inspectFeedback.tone === 'error' && inspectFeedback.suggestTurso && (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-700">
+                        رابط الاستقبال (POST) لهذا الكارت:
+                      </span>
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            setSourceMode('turso_table');
-                            setDiscoveredIndicators([]);
-                            setSourceIndicatorKey('');
-                            setSourceIndicatorLabel('');
-                            setInspectFeedback(null);
-                            void handleLoadTursoTables();
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg transition-colors"
-                        >
-                          <Database className="w-3.5 h-3.5" />
-                          <span>الربط عبر «قاعدة Turso المشتركة» واستعراض الجداول</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {discoveredIndicators.length > 0 && (
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-slate-800">
-                        اختر المؤشر المقصود لهذا الكارت (نسبة الالتزام النهائية)
-                        <span className="text-rose-600 mr-1">*</span>
-                      </label>
-                      <select
-                        value={sourceIndicatorKey}
-                        onChange={(e) => {
-                          const key = e.target.value;
-                          setSourceIndicatorKey(key);
-                          const match = discoveredIndicators.find((i) => i.key === key);
-                          setSourceIndicatorLabel(match ? match.label : '');
-                        }}
-                        className={`w-full px-3 py-2.5 text-xs font-medium bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700 ${
-                          !sourceIndicatorKey
-                            ? 'border-[#0284C7] ring-1 ring-sky-200'
-                            : 'border-slate-300'
-                        }`}
-                      >
-                        {discoveredIndicators.length > 1 && (
-                          <option value="">— اختر المؤشر المخصص لهذا الكارت —</option>
-                        )}
-                        {discoveredIndicators.map((ind) => {
-                          const assignedPeers = assignedIndicatorMap[ind.key] || [];
-                          const assignedSuffix =
-                            assignedPeers.length > 0
-                              ? ` [مرتبط بكارت: ${assignedPeers.map((p) => p.policyCode).join('، ')}]`
-                              : '';
-                          return (
-                            <option key={ind.key} value={ind.key}>
-                              {ind.label} — نسبة الالتزام: {formatNumber(ind.value, 1)}%
-                              {ind.matchedPeriod ? ` (${ind.matchedPeriod})` : ''}
-                              {assignedSuffix}
-                            </option>
-                          );
-                        })}
-                      </select>
-
-                      {sourceIndicatorKey && conflictingPeers.length === 0 && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-teal-700 font-medium">
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>تم تحديد المؤشر لهذا الكارت بنجاح، وسيتم جلب نسبته تلقائياً.</span>
-                        </div>
-                      )}
-
-                      {conflictingPeers.length > 0 && (
-                        <div className="flex items-start gap-1.5 text-[11px] px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
-                          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                          <span>
-                            تنبيه: نفس هذا المؤشر مرتبط بالفعل بكارت آخر (
-                            {conflictingPeers
-                              .map((p) => `${p.name} - ${p.policyCode}`)
-                              .join('، ')}
-                            ). إذا كان هذا الكارت يقيس مؤشراً مختلفاً من نفس الرابط، اختر المؤشر الآخر من القائمة.
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        معرّف المؤشر في المصدر
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={sourceIndicatorKey}
-                        onChange={(e) => setSourceIndicatorKey(e.target.value)}
-                        placeholder="يُملأ تلقائياً بعد اختيار المؤشر"
-                        className="w-full px-3 py-2 text-xs font-mono text-left bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        اسم العرض للمصدر (اختياري)
-                      </label>
-                      <input
-                        type="text"
-                        value={sourceIndicatorLabel}
-                        onChange={(e) => setSourceIndicatorLabel(e.target.value)}
-                        placeholder="مثال: تطبيق نظافة الأيدي"
-                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {sourceMode === 'turso_table' && (
-                <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-                    <div className="md:col-span-6">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        اسم الجدول في قاعدة بيانات Turso المشتركة
-                      </label>
-                      {tursoTables.length > 0 ? (
-                        <select
-                          value={sourceTable}
-                          onChange={(e) => {
-                            const tbl = e.target.value;
-                            setSourceTable(tbl);
-                            setDiscoveredIndicators([]);
-                            setSourceIndicatorKey('');
-                            setSourceIndicatorLabel('');
-                          }}
-                          className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
-                        >
-                          {tursoTables.map((t) => (
-                            <option key={t} value={t}>
-                              {t}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          dir="ltr"
-                          value={sourceTable}
-                          onChange={(e) => {
-                            setSourceTable(e.target.value);
-                            setDiscoveredIndicators([]);
-                            setSourceIndicatorKey('');
-                            setSourceIndicatorLabel('');
-                          }}
-                          placeholder="اضغط «استعراض الجداول» أو اكتب اسم الجدول"
-                          className="w-full px-3 py-2 text-xs font-mono text-left bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
-                        />
-                      )}
-                    </div>
-                    <div className="md:col-span-3">
-                      <button
-                        type="button"
-                        disabled={inspectBusy}
-                        onClick={() => void handleLoadTursoTables()}
-                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
-                      >
-                        <Database className="w-3.5 h-3.5" />
-                        <span>استعراض الجداول</span>
-                      </button>
-                    </div>
-                    <div className="md:col-span-3">
-                      <button
-                        type="button"
-                        disabled={inspectBusy || !sourceTable.trim()}
-                        onClick={() =>
-                          void handleInspectTursoTable(undefined, { forceRefresh: true })
-                        }
-                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>{inspectBusy ? 'جاري الفحص...' : 'فحص الجدول'}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {sameTableLinkedKpis.length > 0 && (
-                    <div className="flex items-start gap-2 text-xs px-3 py-2.5 rounded-lg bg-sky-50/80 border border-sky-200 text-sky-900">
-                      <AlertCircle className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
-                      <div className="space-y-1">
-                        <div className="font-semibold">
-                          هذا الجدول مُستخدم بالفعل في {sameTableLinkedKpis.length} كارت آخر — اختر المؤشر المخصص لهذا الكارت:
-                        </div>
-                        <div className="text-[11px] text-sky-800/90">
-                          المرتبط حالياً:{' '}
-                          {sameTableLinkedKpis
-                            .map(
-                              (peer) =>
-                                `${peer.policyCode} (${peer.externalSource?.indicatorLabel || peer.externalSource?.indicatorKey})`
+                          onClick={() =>
+                            void copyToClipboard(
+                              ingestEndpointUrl,
+                              'form-url',
+                              'تم نسخ رابط الاستقبال بنجاح.'
                             )
-                            .join(' · ')}
-                        </div>
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0284C7] bg-white border border-sky-200 hover:bg-sky-50 rounded-lg transition-colors"
+                        >
+                          {copiedKey === 'form-url' ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>نسخ الرابط</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyToClipboard(
+                              buildCardFetchSnippet(form.policyCode, form.sourceAppName),
+                              'form-fetch',
+                              'تم نسخ كود التصدير الجاهز لهذا الكارت.'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg transition-colors"
+                        >
+                          {copiedKey === 'form-fetch' ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>نسخ كود التصدير للكارت</span>
+                        </button>
                       </div>
                     </div>
-                  )}
-
-                  {inspectFeedback && (
                     <div
-                      className={`text-xs px-3 py-2 rounded-lg border ${
-                        inspectFeedback.tone === 'success'
-                          ? 'bg-teal-50/70 border-teal-200 text-teal-900'
-                          : 'bg-rose-50 border-rose-200 text-rose-800'
-                      }`}
+                      dir="ltr"
+                      className="px-3 py-2 text-[11px] font-mono text-left bg-white border border-slate-200 rounded-lg text-slate-700 overflow-x-auto"
                     >
-                      {inspectFeedback.message}
-                    </div>
-                  )}
-
-                  {discoveredIndicators.length > 0 && (
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-slate-800">
-                        اختر المؤشر المقصود داخل الجدول (نسبة الالتزام النهائية)
-                        <span className="text-rose-600 mr-1">*</span>
-                      </label>
-                      <select
-                        value={sourceIndicatorKey}
-                        onChange={(e) => {
-                          const key = e.target.value;
-                          setSourceIndicatorKey(key);
-                          const match = discoveredIndicators.find((i) => i.key === key);
-                          setSourceIndicatorLabel(match ? match.label : '');
-                        }}
-                        className={`w-full px-3 py-2.5 text-xs font-medium bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700 ${
-                          !sourceIndicatorKey
-                            ? 'border-[#0284C7] ring-1 ring-sky-200'
-                            : 'border-slate-300'
-                        }`}
-                      >
-                        {discoveredIndicators.length > 1 && (
-                          <option value="">— اختر المؤشر المخصص لهذا الكارت —</option>
-                        )}
-                        {discoveredIndicators.map((ind) => {
-                          const assignedPeers = assignedIndicatorMap[ind.key] || [];
-                          const assignedSuffix =
-                            assignedPeers.length > 0
-                              ? ` [مرتبط بكارت: ${assignedPeers.map((p) => p.policyCode).join('، ')}]`
-                              : '';
-                          return (
-                            <option key={ind.key} value={ind.key}>
-                              {ind.label} — نسبة الالتزام: {formatNumber(ind.value, 1)}%
-                              {ind.matchedPeriod ? ` (${ind.matchedPeriod})` : ''}
-                              {assignedSuffix}
-                            </option>
-                          );
-                        })}
-                      </select>
-
-                      {conflictingPeers.length > 0 && (
-                        <div className="flex items-start gap-1.5 text-[11px] px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
-                          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                          <span>
-                            تنبيه: نفس هذا المؤشر مرتبط بالفعل بكارت آخر (
-                            {conflictingPeers
-                              .map((p) => `${p.name} - ${p.policyCode}`)
-                              .join('، ')}
-                            ). اختر مؤشراً مختلفاً إذا كان هذا الكارت يقيس مؤشراً آخر.
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        معرّف المؤشر في الجدول
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={sourceIndicatorKey}
-                        onChange={(e) => setSourceIndicatorKey(e.target.value)}
-                        placeholder="يُملأ تلقائياً بعد اختيار المؤشر"
-                        className="w-full px-3 py-2 text-xs font-mono text-left bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        اسم العرض للمصدر (اختياري)
-                      </label>
-                      <input
-                        type="text"
-                        value={sourceIndicatorLabel}
-                        onChange={(e) => setSourceIndicatorLabel(e.target.value)}
-                        placeholder="مثال: جدول متابعة الالتزام"
-                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
-                      />
+                      POST {ingestEndpointUrl}
                     </div>
                   </div>
                 </div>
@@ -1266,14 +621,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <h3 className="text-sm font-bold text-slate-900 mt-1 leading-snug">
                         {kpi.name}
                       </h3>
-                      {kpi.externalSource && (
+                      {kpi.receiveMode === 'auto_push' && (
                         <div className="flex items-center gap-1.5 text-[11px] text-[#0284C7] mt-1">
-                          <Link2 className="w-3 h-3 shrink-0" />
+                          <Send className="w-3 h-3 shrink-0" />
                           <span className="truncate">
-                            جلب تلقائي ·{' '}
-                            {kpi.externalSource.indicatorLabel ||
-                              kpi.externalSource.tableName ||
-                              kpi.externalSource.indicatorKey}
+                            استقبال تلقائي
+                            {kpi.sourceAppName ? ` · ${kpi.sourceAppName}` : ''}
                           </span>
                         </div>
                       )}
@@ -1363,14 +716,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <td className="py-4 px-4">
                         <div className="font-semibold text-slate-900">{kpi.name}</div>
                         <div className="text-xs text-slate-500 mt-1">{kpi.department}</div>
-                        {kpi.externalSource && (
+                        {kpi.receiveMode === 'auto_push' && (
                           <div className="flex items-center gap-1.5 text-[11px] text-[#0284C7] mt-1.5">
-                            <Link2 className="w-3 h-3 shrink-0" />
+                            <Send className="w-3 h-3 shrink-0" />
                             <span className="truncate max-w-[240px]">
-                              مصدر تلقائي ·{' '}
-                              {kpi.externalSource.indicatorLabel ||
-                                kpi.externalSource.tableName ||
-                                kpi.externalSource.indicatorKey}
+                              استقبال تلقائي
+                              {kpi.sourceAppName ? ` · ${kpi.sourceAppName}` : ''}
                             </span>
                           </div>
                         )}
@@ -1409,6 +760,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           <div className="flex items-center justify-end gap-1">
                             <button
                               type="button"
+                              onClick={() =>
+                                void copyToClipboard(
+                                  buildCardFetchSnippet(kpi.policyCode, kpi.sourceAppName),
+                                  `row-${kpi.id}`,
+                                  `تم نسخ كود التصدير لكارت "${kpi.policyCode}".`
+                                )
+                              }
+                              className="p-2 text-slate-500 hover:text-[#0284C7] hover:bg-sky-50 rounded-lg transition-colors"
+                              title="نسخ كود التصدير التلقائي لهذا الكارت"
+                            >
+                              {copiedKey === `row-${kpi.id}` ? (
+                                <Check className="w-4 h-4 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-4 h-4" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openEditForm(kpi)}
                               className="p-2 text-slate-500 hover:text-[#0D9488] hover:bg-teal-50 rounded-lg transition-colors"
                               title="تعديل المؤشر"
@@ -1433,6 +802,142 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </>
         )}
+      </div>
+
+      {/* External Push Ingest Endpoint Card */}
+      <div className="clinical-card p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Send className="w-4 h-4 text-[#0D9488]" />
+              <span>استقبال النتائج تلقائياً من التطبيقات الأخرى (التصدير إلى هذا التطبيق)</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              اجعل أي تطبيق خارجي (نظافة الأيدي، الترصد، التطعيم، التقييمات الدورية...) يُرسل نسبة الالتزام النهائية إلى الرابط التالي لتُسكَّن تلقائياً في الشهر والكارت المطابق لكود السياسة.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              void copyToClipboard(
+                ingestEndpointUrl,
+                'main-endpoint',
+                'تم نسخ رابط استقبال النتائج بنجاح.'
+              )
+            }
+            className="touch-target inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 rounded-xl transition-colors whitespace-nowrap shrink-0"
+          >
+            {copiedKey === 'main-endpoint' ? (
+              <Check className="w-3.5 h-3.5" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+            <span>نسخ رابط الاستقبال</span>
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+          <span className="text-xs font-bold text-[#0D9488] shrink-0">POST</span>
+          <code dir="ltr" className="text-xs font-mono text-slate-800 break-all flex-1 text-left">
+            {ingestEndpointUrl}
+          </code>
+          <span className="text-[11px] text-slate-500 shrink-0">
+            يدعم إرسال مؤشر واحد أو عدة مؤشرات دفعة واحدة
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+              {(
+                [
+                  ['single', 'مؤشر واحد (JSON)'],
+                  ['batch', 'عدة مؤشرات دفعة واحدة'],
+                  ['fetch', 'كود الإرسال (JavaScript)'],
+                ] as const
+              ).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setIngestSnippetTab(tab)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                    ingestSnippetTab === tab
+                      ? 'bg-white text-[#0D9488] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const firstCode = kpis[0]?.policyCode || 'IPC-01';
+                const secondCode = kpis[1]?.policyCode || 'IPC-02';
+                const snippet =
+                  ingestSnippetTab === 'single'
+                    ? buildCardPushPayload(firstCode, kpis[0]?.sourceAppName || 'WHO Hand Hygiene')
+                    : ingestSnippetTab === 'batch'
+                      ? JSON.stringify(
+                          {
+                            period: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+                            sourceApp: 'التقييمات الدورية',
+                            items: [
+                              { policyCode: firstCode, value: 92.5 },
+                              { policyCode: secondCode, value: 88.0 },
+                            ],
+                          },
+                          null,
+                          2
+                        )
+                      : buildCardFetchSnippet(firstCode, kpis[0]?.sourceAppName || 'WHO Hand Hygiene');
+                void copyToClipboard(snippet, 'snippet-copy', 'تم نسخ نموذج التصدير بنجاح.');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+            >
+              {copiedKey === 'snippet-copy' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>نسخ النموذج</span>
+            </button>
+          </div>
+
+          <pre
+            dir="ltr"
+            className="p-3.5 rounded-xl bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto leading-relaxed text-left"
+          >
+            {ingestSnippetTab === 'single'
+              ? buildCardPushPayload(
+                  kpis[0]?.policyCode || 'IPC-01',
+                  kpis[0]?.sourceAppName || 'WHO Hand Hygiene'
+                )
+              : ingestSnippetTab === 'batch'
+                ? JSON.stringify(
+                    {
+                      period: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+                      sourceApp: 'التقييمات الدورية',
+                      items: [
+                        { policyCode: kpis[0]?.policyCode || 'IPC-01', value: 92.5 },
+                        { policyCode: kpis[1]?.policyCode || 'IPC-02', value: 88.0 },
+                      ],
+                    },
+                    null,
+                    2
+                  )
+                : buildCardFetchSnippet(
+                    kpis[0]?.policyCode || 'IPC-01',
+                    kpis[0]?.sourceAppName || 'WHO Hand Hygiene'
+                  )}
+          </pre>
+
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            يمكن للتطبيق الآخر أيضاً طلب <code dir="ltr" className="font-mono text-slate-700">GET /api/ingest</code> للحصول تلقائياً على قائمة أكواد وأسماء الكروت المتاحة هنا دون الحاجة لأي مفتاح سري.
+          </p>
+        </div>
       </div>
 
       {/* Organization Print Header & Data Backup Section */}

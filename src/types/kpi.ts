@@ -1,14 +1,6 @@
 export type KpiPolarity = 'higher_better' | 'lower_better';
 
-export type ExternalSourceType = 'url' | 'turso_table';
-
-export interface KpiExternalSource {
-  type: ExternalSourceType;
-  appUrl?: string;
-  tableName?: string;
-  indicatorKey: string;
-  indicatorLabel?: string;
-}
+export type KpiReceiveMode = 'manual' | 'auto_push';
 
 export interface KpiDefinition {
   id: string;
@@ -22,7 +14,8 @@ export interface KpiDefinition {
   unit: string;
   numeratorLabel?: string;
   denominatorLabel?: string;
-  externalSource?: KpiExternalSource;
+  receiveMode?: KpiReceiveMode;
+  sourceAppName?: string;
   createdAt: string;
 }
 
@@ -32,6 +25,8 @@ export interface MonthlyEntryValue {
   numerator?: number;
   denominator?: number;
   note?: string;
+  autoReceived?: boolean;
+  sourceApp?: string;
   updatedAt: string;
 }
 

@@ -8,7 +8,11 @@ import {
   getTursoStatusSnapshot,
   saveTursoState,
 } from './api/_turso.js';
-import { inspectExternalSource, syncExternalSources } from './api/_externalSource.js';
+import {
+  applyIngestCorsHeaders,
+  handleIngestDirectory,
+  handleIngestPush,
+} from './api/_ingest.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -64,15 +68,21 @@ async function startServer() {
     res.status(result.status).json(result.body);
   });
 
-  // Inspect external app JSON URL or shared Turso tables to discover separate KPI compliance values
-  app.post('/api/external-source/inspect', async (req: Request, res: Response) => {
-    const result = await inspectExternalSource(req.body);
-    res.status(result.status).json(result);
+  // External apps push KPI compliance results directly into this app's matching card and month
+  app.options('/api/ingest', (_req: Request, res: Response) => {
+    applyIngestCorsHeaders(res);
+    res.status(204).end();
   });
 
-  // Deduplicated batch sync of final compliance percentages from linked external sources
-  app.post('/api/external-source/sync', async (req: Request, res: Response) => {
-    const result = await syncExternalSources(req.body);
+  app.get('/api/ingest', async (_req: Request, res: Response) => {
+    applyIngestCorsHeaders(res);
+    const result = await handleIngestDirectory();
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/ingest', async (req: Request, res: Response) => {
+    applyIngestCorsHeaders(res);
+    const result = await handleIngestPush(req.body);
     res.status(result.status).json(result.body);
   });
 

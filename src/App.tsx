@@ -35,7 +35,6 @@ import {
   loadStateFromTurso,
   saveStateToTurso,
 } from './services/tursoStorage';
-import { syncExternalComplianceRates } from './services/externalSource';
 import { getLatestRecordedPeriod } from './utils/kpiHelpers';
 
 const STORAGE_KEYS = {
@@ -215,68 +214,6 @@ export default function App() {
     });
   };
 
-  const handleMergeSyncedRecords = (
-    period: string,
-    syncedEntries: Record<string, MonthlyEntryValue>
-  ) => {
-    const syncedKeys = Object.keys(syncedEntries);
-    if (syncedKeys.length === 0) return;
-
-    setRecords((prev) => {
-      const existingMonth = prev[period] || {};
-      const mergedMonth: Record<string, MonthlyEntryValue> = { ...existingMonth };
-      for (const [kpiId, entry] of Object.entries(syncedEntries)) {
-        mergedMonth[kpiId] = {
-          ...existingMonth[kpiId],
-          ...entry,
-          note: existingMonth[kpiId]?.note ?? entry.note,
-        };
-      }
-      const nextRecords: MonthlyRecordsMap = {
-        ...prev,
-        [period]: mergedMonth,
-      };
-      persistToTursoQuietly(kpis, nextRecords, organization);
-      return nextRecords;
-    });
-    triggerSyncPulse();
-  };
-
-  const autoFetchSingleLinkedKpi = async (
-    kpi: KpiDefinition,
-    nextKpisSnapshot: KpiDefinition[]
-  ) => {
-    if (!kpi.externalSource) return;
-    const targetPeriod = entryPeriod || getLatestRecordedPeriod(records);
-    const res = await syncExternalComplianceRates(targetPeriod, [
-      { kpiId: kpi.id, source: kpi.externalSource },
-    ]);
-    const hit = res.ok
-      ? res.results?.find((r) => r.kpiId === kpi.id && r.ok && typeof r.value === 'number')
-      : undefined;
-    if (!hit || typeof hit.value !== 'number') return;
-
-    const now = new Date().toISOString();
-    setRecords((prev) => {
-      const existingMonth = prev[targetPeriod] || {};
-      const nextRecords: MonthlyRecordsMap = {
-        ...prev,
-        [targetPeriod]: {
-          ...existingMonth,
-          [kpi.id]: {
-            ...existingMonth[kpi.id],
-            kpiId: kpi.id,
-            value: Number(hit.value!.toFixed(2)),
-            updatedAt: now,
-          },
-        },
-      };
-      persistToTursoQuietly(nextKpisSnapshot, nextRecords, organization);
-      return nextRecords;
-    });
-    notify(`تم جلب نسبة الالتزام التلقائية (${hit.value}%) للمؤشر "${kpi.name}".`);
-  };
-
   const handleAddKpi = (data: Omit<KpiDefinition, 'id' | 'createdAt'>) => {
     const newKpi: KpiDefinition = {
       ...data,
@@ -287,29 +224,16 @@ export default function App() {
     setKpis(nextKpis);
     persistToTursoQuietly(nextKpis, records, organization);
     triggerSyncPulse();
-    if (newKpi.externalSource) {
-      void autoFetchSingleLinkedKpi(newKpi, nextKpis);
-    }
   };
 
   const handleUpdateKpi = (
     id: string,
     updates: Omit<KpiDefinition, 'id' | 'createdAt'>
   ) => {
-    let updatedKpi: KpiDefinition | null = null;
-    const nextKpis = kpis.map((item) => {
-      if (item.id === id) {
-        updatedKpi = { ...item, ...updates };
-        return updatedKpi;
-      }
-      return item;
-    });
+    const nextKpis = kpis.map((item) => (item.id === id ? { ...item, ...updates } : item));
     setKpis(nextKpis);
     persistToTursoQuietly(nextKpis, records, organization);
     triggerSyncPulse();
-    if (updatedKpi && (updatedKpi as KpiDefinition).externalSource) {
-      void autoFetchSingleLinkedKpi(updatedKpi as KpiDefinition, nextKpis);
-    }
   };
 
   const handleDeleteKpi = (id: string) => {
@@ -725,7 +649,8 @@ export default function App() {
               records={records}
               initialPeriod={entryPeriod}
               onSaveMonthRecords={handleSaveMonthRecords}
-              onMergeSyncedRecords={handleMergeSyncedRecords}
+              onRefreshFromCloud={handleRestoreFromTurso}
+              cloudRefreshing={tursoBusy}
               onNotify={notify}
             />
           )}
