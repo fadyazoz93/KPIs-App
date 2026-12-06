@@ -120,6 +120,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [inspectFeedback, setInspectFeedback] = useState<{
     tone: 'success' | 'error';
     message: string;
+    suggestTurso?: boolean;
   } | null>(null);
   const discoveredCacheRef = useRef<Record<string, DiscoveredIndicatorOption[]>>({});
   const lastAutoInspectedSourceRef = useRef<string>('');
@@ -336,6 +337,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setInspectFeedback({
         tone: 'error',
         message: res.error || 'تعذر قراءة المؤشرات من الرابط.',
+        suggestTurso: res.suggestTurso || res.authRequired,
       });
       return;
     }
@@ -905,13 +907,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   {inspectFeedback && (
                     <div
-                      className={`text-xs px-3 py-2 rounded-lg border ${
+                      className={`text-xs px-3 py-2.5 rounded-lg border space-y-2 ${
                         inspectFeedback.tone === 'success'
                           ? 'bg-teal-50/70 border-teal-200 text-teal-900'
                           : 'bg-rose-50 border-rose-200 text-rose-800'
                       }`}
                     >
-                      {inspectFeedback.message}
+                      <div>{inspectFeedback.message}</div>
+                      {inspectFeedback.tone === 'error' && inspectFeedback.suggestTurso && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSourceMode('turso_table');
+                            setDiscoveredIndicators([]);
+                            setSourceIndicatorKey('');
+                            setSourceIndicatorLabel('');
+                            setInspectFeedback(null);
+                            void handleLoadTursoTables();
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg transition-colors"
+                        >
+                          <Database className="w-3.5 h-3.5" />
+                          <span>الربط عبر «قاعدة Turso المشتركة» واستعراض الجداول</span>
+                        </button>
+                      )}
                     </div>
                   )}
 

@@ -26,6 +26,8 @@ export interface InspectResult {
   tables?: string[];
   indicators?: DiscoveredIndicator[];
   tursoConfigured?: boolean;
+  authRequired?: boolean;
+  suggestTurso?: boolean;
 }
 
 export interface SyncTarget {
@@ -44,8 +46,9 @@ export interface SyncItemResult {
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MB cap
 const FETCH_TIMEOUT_MS = 8000;
+const PROBE_TIMEOUT_MS = 4500;
 const MAX_REDIRECTS = 2;
-const MAX_TURSO_ROWS_PER_TABLE = 200;
+const MAX_TURSO_ROWS_PER_TABLE = 1000;
 const TABLE_NAME_REGEX = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const PERIOD_REGEX = /^\d{4}-\d{2}$/;
 
@@ -54,7 +57,14 @@ const COMMON_API_ENDPOINTS = [
   '/api/compliance',
   '/api/summary',
   '/api/metrics',
+  '/api/stats',
+  '/api/dashboard',
+  '/api/data',
+  '/api/observations',
+  '/api/records',
   '/api/turso/state',
+  '/api?action=getObservationData',
+  '/api?action=exportAllData',
 ];
 
 const COMPLIANCE_FIELD_PRIORITY = [
@@ -127,6 +137,11 @@ const PERIOD_FIELDS = [
   'yearmonth',
   'month_key',
   'period_key',
+  'period_number',
+  'periodnumber',
+  'session_date',
+  'observation_date',
+  'obs_date',
   'date',
   'audit_date',
   'recorded_at',
@@ -265,8 +280,12 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
 }
 
 async function fetchJsonSafely(
-  rawUrl: string
-): Promise<{ ok: true; data: unknown; finalUrl: string } | { ok: false; isHtml: boolean; error: string }> {
+  rawUrl: string,
+  timeoutMs: number = FETCH_TIMEOUT_MS
+): Promise<
+  | { ok: true; data: unknown; finalUrl: string }
+  | { ok: false; isHtml: boolean; httpStatus?: number; error: string }
+> {
   let currentUrl = await assertSafeExternalUrl(rawUrl);
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -275,7 +294,7 @@ async function fetchJsonSafely(
       response = await fetch(currentUrl.toString(), {
         method: 'GET',
         redirect: 'manual',
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           Accept: 'application/json, text/plain;q=0.9, */*;q=0.1',
           'User-Agent': 'Mizan-Al-Adaa-KPI-Sync/1.0',
@@ -314,6 +333,7 @@ async function fetchJsonSafely(
       return {
         ok: false,
         isHtml: false,
+        httpStatus: response.status,
         error: `أعاد التطبيق الخارجي رمز خطأ (${response.status}).`,
       };
     }
@@ -389,10 +409,48 @@ function toBooleanCompliance(val: unknown): boolean | null {
   }
   if (typeof val === 'string') {
     const low = val.trim().toLowerCase();
-    if (['true', 'yes', 'compliant', 'pass', 'passed', '1', 'ملتزم', 'نعم', 'مطابق'].includes(low)) {
+    if (
+      [
+        'true',
+        'yes',
+        'compliant',
+        'pass',
+        'passed',
+        '1',
+        'hr',
+        'hw',
+        'hand_rub',
+        'hand_wash',
+        'handrub',
+        'handwash',
+        'rub',
+        'wash',
+        'ملتزم',
+        'نعم',
+        'مطابق',
+      ].includes(low)
+    ) {
       return true;
     }
-    if (['false', 'no', 'non-compliant', 'fail', 'failed', '0', 'غير ملتزم', 'لا'].includes(low)) {
+    if (
+      [
+        'false',
+        'no',
+        'non-compliant',
+        'non_compliant',
+        'fail',
+        'failed',
+        '0',
+        'missed',
+        'none',
+        'no_action',
+        'noaction',
+        'gloves',
+        'gloves_only',
+        'غير ملتزم',
+        'لا',
+      ].includes(low)
+    ) {
       return false;
     }
   }
@@ -487,8 +545,121 @@ function extractFromSnapshotObject(
   return results;
 }
 
+function tryParseJsonValue(val: unknown): unknown {
+  if (typeof val !== 'string') return val;
+  const trimmed = val.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return val;
+  try {
+    return JSON.parse(trimmed) as unknown;
+  } catch {
+    return val;
+  }
+}
+
+function tallyHandHygieneRow(row: Record<string, unknown>): { compliant: number; total: number } | null {
+  let compliant = 0;
+  let total = 0;
+
+  const processOpportunities = (opps: unknown) => {
+    if (!Array.isArray(opps)) return;
+    for (const rawOpp of opps) {
+      if (!rawOpp || typeof rawOpp !== 'object' || Array.isArray(rawOpp)) continue;
+      const opp = rawOpp as Record<string, unknown>;
+      const indications = Array.isArray(opp.indications) ? opp.indications : [];
+      const action = typeof opp.action === 'string' ? opp.action.trim().toUpperCase() : '';
+      if (indications.length === 0 && !action) continue;
+      total += 1;
+      if (action === 'HR' || action === 'HW') {
+        compliant += 1;
+      }
+    }
+  };
+
+  const professionalsRaw = tryParseJsonValue(
+    getRowFieldByLowerName(row, ['professionals', 'columns', 'hcw_columns'])?.value
+  );
+  if (Array.isArray(professionalsRaw)) {
+    for (const prof of professionalsRaw) {
+      if (prof && typeof prof === 'object' && !Array.isArray(prof)) {
+        processOpportunities((prof as Record<string, unknown>).opportunities);
+      }
+    }
+  }
+
+  const directOpps = tryParseJsonValue(
+    getRowFieldByLowerName(row, ['opportunities', 'observations'])?.value
+  );
+  if (Array.isArray(directOpps)) {
+    processOpportunities(directOpps);
+  }
+
+  if (total > 0) {
+    return { compliant, total };
+  }
+
+  // Summary HR + HW / Opportunities row columns
+  const hrField = getRowFieldByLowerName(row, ['hr', 'hr_count', 'hrcount', 'hand_rub', 'handrub']);
+  const hwField = getRowFieldByLowerName(row, ['hw', 'hw_count', 'hwcount', 'hand_wash', 'handwash']);
+  const oppField = getRowFieldByLowerName(row, [
+    'opp',
+    'opps',
+    'total_opps',
+    'totalopps',
+    'complete_opps',
+    'completeopps',
+    'opportunities',
+    'total_opportunities',
+  ]);
+  if ((hrField || hwField) && oppField) {
+    const hr = hrField ? toFiniteNumber(hrField.value) ?? 0 : 0;
+    const hw = hwField ? toFiniteNumber(hwField.value) ?? 0 : 0;
+    const opp = toFiniteNumber(oppField.value);
+    if (opp !== null && opp > 0) {
+      return { compliant: hr + hw, total: opp };
+    }
+  }
+
+  return null;
+}
+
+function getRowPeriodKey(row: Record<string, unknown>): string | null {
+  const direct = getRowFieldByLowerName(row, PERIOD_FIELDS);
+  if (direct) {
+    const key = extractPeriodKey(direct.value);
+    if (key) return key;
+  }
+
+  const sessionInfoRaw = tryParseJsonValue(
+    getRowFieldByLowerName(row, ['sessioninfo', 'session_info', 'meta'])?.value
+  );
+  if (sessionInfoRaw && typeof sessionInfoRaw === 'object' && !Array.isArray(sessionInfoRaw)) {
+    const infoObj = sessionInfoRaw as Record<string, unknown>;
+    const nestedPeriod = getRowFieldByLowerName(infoObj, PERIOD_FIELDS);
+    if (nestedPeriod) {
+      const key = extractPeriodKey(nestedPeriod.value);
+      if (key) return key;
+    }
+  }
+
+  return null;
+}
+
 function computeComplianceFromRows(rows: Record<string, unknown>[]): number | null {
   if (rows.length === 0) return null;
+
+  // 0. WHO Hand Hygiene nested session opportunities or HR+HW summary counts
+  let hhCompliant = 0;
+  let hhTotal = 0;
+  for (const row of rows) {
+    const hh = tallyHandHygieneRow(row);
+    if (hh) {
+      hhCompliant += hh.compliant;
+      hhTotal += hh.total;
+    }
+  }
+  if (hhTotal > 0) {
+    return roundPct((hhCompliant / hhTotal) * 100);
+  }
 
   // 1. Direct percentage / compliance column
   const directVals: number[] = [];
@@ -525,7 +696,7 @@ function computeComplianceFromRows(rows: Record<string, unknown>[]): number | nu
     return roundPct((numSum / denSum) * 100);
   }
 
-  // 3. Boolean compliance observation rows (e.g., compliant = 1/0 or true/false)
+  // 3. Boolean / WHO action compliance observation rows (e.g., compliant = 1/0, action = HR/HW/missed)
   let boolCompliant = 0;
   let boolTotal = 0;
   for (const row of rows) {
@@ -535,6 +706,9 @@ function computeComplianceFromRows(rows: Record<string, unknown>[]): number | nu
       'compliant',
       'passed',
       'adherent',
+      'hh_action',
+      'hand_hygiene_action',
+      'action',
       'status',
     ]);
     if (flagField) {
@@ -560,30 +734,38 @@ function extractFromRowArray(
   if (rows.length === 0) return results;
 
   // Check if rows contain embedded JSON snapshot payloads (like another app's single-row state table)
-  for (const row of rows) {
-    const jsonField = getRowFieldByLowerName(row, ['payload', 'state', 'data', 'json', 'content']);
-    if (jsonField && typeof jsonField.value === 'string') {
-      const trimmed = jsonField.value.trim();
-      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-        try {
-          const parsed = JSON.parse(trimmed) as unknown;
-          const nested = extractIndicatorsFromData(parsed, targetPeriod);
-          if (nested.length > 0) {
-            return nested;
+  if (rows.length <= 5) {
+    for (const row of rows) {
+      const jsonField = getRowFieldByLowerName(row, [
+        'payload',
+        'state',
+        'data',
+        'data_json',
+        'json',
+        'content',
+      ]);
+      if (jsonField && typeof jsonField.value === 'string') {
+        const trimmed = jsonField.value.trim();
+        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(trimmed) as unknown;
+            const nested = extractIndicatorsFromData(parsed, targetPeriod);
+            if (nested.length > 0) {
+              return nested;
+            }
+          } catch {
+            // Not JSON, continue scanning columns
           }
-        } catch {
-          // Not JSON, continue scanning columns
         }
       }
     }
   }
 
   // Filter rows by targetPeriod when period columns exist
-  const rowsWithPeriod = rows.map((row) => {
-    const periodField = getRowFieldByLowerName(row, PERIOD_FIELDS);
-    const periodKey = periodField ? extractPeriodKey(periodField.value) : null;
-    return { row, periodKey };
-  });
+  const rowsWithPeriod = rows.map((row) => ({
+    row,
+    periodKey: getRowPeriodKey(row),
+  }));
 
   const hasAnyPeriod = rowsWithPeriod.some((r) => r.periodKey !== null);
   let activeRows = rows;
@@ -630,10 +812,14 @@ function extractFromRowArray(
     }
   }
 
+  // Always compute overall aggregate compliance first so single-KPI observation apps put it first
+  const overallPct = computeComplianceFromRows(activeRows);
+  const perGroupResults: DiscoveredIndicator[] = [];
+
   for (const [groupKey, group] of grouped.entries()) {
     const pct = computeComplianceFromRows(group.rows);
     if (pct !== null) {
-      results.push({
+      perGroupResults.push({
         key: `row:${groupKey}`,
         label: group.label,
         value: pct,
@@ -642,9 +828,7 @@ function extractFromRowArray(
     }
   }
 
-  // Also offer an overall aggregate compliance option for single-KPI tables/apps
-  const overallPct = computeComplianceFromRows(activeRows);
-  if (overallPct !== null && (results.length === 0 || results.length > 1)) {
+  if (overallPct !== null && (perGroupResults.length === 0 || perGroupResults.length > 1)) {
     results.push({
       key: 'summary:overall',
       label: 'نسبة الالتزام النهائية الإجمالية للمصدر',
@@ -652,6 +836,7 @@ function extractFromRowArray(
       matchedPeriod,
     });
   }
+  results.push(...perGroupResults);
 
   return results;
 }
@@ -785,11 +970,14 @@ export function extractIndicatorsFromData(
 async function fetchExternalAppIndicators(
   rawAppUrl: string,
   period?: string
-): Promise<{
-  ok: true;
-  resolvedUrl: string;
-  indicators: DiscoveredIndicator[];
-} | { ok: false; error: string }> {
+): Promise<
+  | {
+      ok: true;
+      resolvedUrl: string;
+      indicators: DiscoveredIndicator[];
+    }
+  | { ok: false; error: string; authRequired?: boolean; suggestTurso?: boolean }
+> {
   const effectivePeriod = period && PERIOD_REGEX.test(period) ? period : undefined;
   const substitutedUrl = effectivePeriod
     ? rawAppUrl.trim().replace(/\{period\}/gi, encodeURIComponent(effectivePeriod))
@@ -818,11 +1006,27 @@ async function fetchExternalAppIndicators(
     return { ok: true, resolvedUrl: direct.finalUrl, indicators };
   }
 
-  // If user pasted the root web app URL (HTML), probe standard same-origin JSON API routes
+  if (direct.httpStatus === 401 || direct.httpStatus === 403) {
+    return {
+      ok: false,
+      authRequired: true,
+      suggestTurso: true,
+      error:
+        'هذا التطبيق محمي بتسجيل دخول ولا يسمح بقراءة بياناته عبر الرابط مباشرة بدون صلاحية. إذا كان التطبيق مشتركاً معك في نفس قاعدة بيانات Turso، استخدم خيار «قاعدة Turso المشتركة» لجلب النسبة تلقائياً.',
+    };
+  }
+
+  // If user pasted the root web app URL (HTML), probe standard same-origin JSON API routes in parallel
   if (direct.isHtml) {
-    for (const endpoint of COMMON_API_ENDPOINTS) {
-      const candidateUrl = `${validatedOrigin}${endpoint}`;
-      const attempt = await fetchJsonSafely(candidateUrl);
+    const probeResults = await Promise.all(
+      COMMON_API_ENDPOINTS.map(async (endpoint) => {
+        const candidateUrl = `${validatedOrigin}${endpoint}`;
+        const attempt = await fetchJsonSafely(candidateUrl, PROBE_TIMEOUT_MS);
+        return { endpoint, candidateUrl, attempt };
+      })
+    );
+
+    for (const { attempt } of probeResults) {
       if (attempt.ok) {
         const indicators = extractIndicatorsFromData(attempt.data, effectivePeriod);
         if (indicators.length > 0) {
@@ -830,8 +1034,23 @@ async function fetchExternalAppIndicators(
         }
       }
     }
+
+    const authHit = probeResults.find(
+      ({ attempt }) => !attempt.ok && (attempt.httpStatus === 401 || attempt.httpStatus === 403)
+    );
+    if (authHit) {
+      return {
+        ok: false,
+        authRequired: true,
+        suggestTurso: true,
+        error:
+          'تم اكتشاف واجهة البيانات داخل هذا التطبيق، لكنها محمية بتسجيل دخول (401) ولا تقبل القراءة العامة عبر الرابط. للربط المباشر والتلقائي بدون تسجيل دخول، اختر «قاعدة Turso المشتركة» أدناه.',
+      };
+    }
+
     return {
       ok: false,
+      suggestTurso: true,
       error:
         'الرابط يفتح واجهة ويب (HTML) بدون نقطة API عامة للبيانات. أدخل رابط الـ API بصيغة JSON مباشرة، أو اختر الربط عبر «قاعدة Turso المشتركة».',
     };
@@ -887,10 +1106,17 @@ async function fetchSharedTursoTableIndicators(
   }
 
   try {
-    // Allowlisted table identifier strictly verified against sqlite_master + regex; row-capped for minimal reads
-    const queryRes = await client.execute(
-      `SELECT * FROM "${trimmedTable}" LIMIT ${MAX_TURSO_ROWS_PER_TABLE}`
-    );
+    // Allowlisted table identifier strictly verified against sqlite_master + regex; fetch newest rows first
+    let queryRes;
+    try {
+      queryRes = await client.execute(
+        `SELECT * FROM "${trimmedTable}" ORDER BY rowid DESC LIMIT ${MAX_TURSO_ROWS_PER_TABLE}`
+      );
+    } catch {
+      queryRes = await client.execute(
+        `SELECT * FROM "${trimmedTable}" LIMIT ${MAX_TURSO_ROWS_PER_TABLE}`
+      );
+    }
     const plainRows: Record<string, unknown>[] = queryRes.rows.map((row) => {
       const obj: Record<string, unknown> = {};
       for (const col of queryRes.columns) {
@@ -959,7 +1185,13 @@ export async function inspectExternalSource(rawBody: unknown): Promise<InspectRe
     const appUrl = typeof body.appUrl === 'string' ? body.appUrl : '';
     const fetched = await fetchExternalAppIndicators(appUrl, period);
     if (!fetched.ok) {
-      return { ok: false, status: 400, error: fetched.error };
+      return {
+        ok: false,
+        status: 400,
+        error: fetched.error,
+        authRequired: fetched.authRequired,
+        suggestTurso: fetched.suggestTurso,
+      };
     }
     return {
       ok: true,

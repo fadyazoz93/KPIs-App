@@ -12,6 +12,8 @@ export interface InspectExternalUrlResponse {
   resolvedUrl?: string;
   indicators?: DiscoveredIndicatorOption[];
   error?: string;
+  authRequired?: boolean;
+  suggestTurso?: boolean;
 }
 
 export interface ListTursoTablesResponse {
@@ -57,6 +59,8 @@ export async function inspectExternalAppUrl(
       return {
         ok: false,
         error: body.error || 'تعذر فحص رابط التطبيق الخارجي.',
+        authRequired: Boolean(body.authRequired),
+        suggestTurso: Boolean(body.suggestTurso),
       };
     }
     return {
