@@ -31,6 +31,11 @@ interface RawIngestItem {
   source_app?: unknown;
   source?: unknown;
   app?: unknown;
+  monthly?: unknown;
+  months?: unknown;
+  records?: unknown;
+  entries?: unknown;
+  values?: unknown;
 }
 
 interface StoredKpiSummary {
@@ -57,7 +62,7 @@ export interface IngestRejectedItem {
   error: string;
 }
 
-const MAX_BATCH_ITEMS = 100;
+const MAX_BATCH_ITEMS = 2000;
 
 export function applyIngestCorsHeaders(res: ServerResponse): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -144,6 +149,85 @@ function extractStoredKpis(rawKpis: unknown[]): StoredKpiSummary[] {
   return list;
 }
 
+function expandNestedItems(candidates: RawIngestItem[]): RawIngestItem[] {
+  const expanded: RawIngestItem[] = [];
+
+  for (const item of candidates) {
+    const nestedArray =
+      (Array.isArray(item.monthly) && item.monthly) ||
+      (Array.isArray(item.months) && item.months) ||
+      (Array.isArray(item.records) && item.records) ||
+      (Array.isArray(item.entries) && item.entries) ||
+      null;
+
+    if (nestedArray) {
+      for (const sub of nestedArray) {
+        if (!sub || typeof sub !== 'object' || Array.isArray(sub)) continue;
+        const subObj = sub as RawIngestItem;
+        expanded.push({
+          ...item,
+          ...subObj,
+          monthly: undefined,
+          months: undefined,
+          records: undefined,
+          entries: undefined,
+          values: undefined,
+        });
+      }
+      continue;
+    }
+
+    if (item.values && typeof item.values === 'object' && !Array.isArray(item.values)) {
+      const valueMap = item.values as Record<string, unknown>;
+      for (const [periodKey, periodVal] of Object.entries(valueMap)) {
+        if (periodVal && typeof periodVal === 'object' && !Array.isArray(periodVal)) {
+          expanded.push({
+            ...item,
+            ...(periodVal as RawIngestItem),
+            period: periodKey,
+            values: undefined,
+          });
+        } else {
+          expanded.push({
+            ...item,
+            period: periodKey,
+            value: periodVal,
+            values: undefined,
+          });
+        }
+      }
+      continue;
+    }
+
+    expanded.push(item);
+  }
+
+  return expanded;
+}
+
+function matchStoredKpi(
+  storedKpis: StoredKpiSummary[],
+  reqId: string,
+  reqCode: string,
+  reqName: string
+): StoredKpiSummary | undefined {
+  if (reqId) {
+    const byId = storedKpis.find((k) => k.id === reqId);
+    if (byId) return byId;
+  }
+  if (reqCode) {
+    const codeLower = reqCode.toLowerCase();
+    const byCode = storedKpis.find((k) => k.policyCode.toLowerCase() === codeLower);
+    if (byCode) return byCode;
+  }
+  if (reqName) {
+    const nameLower = reqName.toLowerCase();
+    const byName = storedKpis.find((k) => k.name.toLowerCase() === nameLower);
+    if (byName) return byName;
+  }
+  return undefined;
+}
+
 export async function handleIngestDirectory(): Promise<{
   status: number;
   body: Record<string, unknown>;
@@ -163,9 +247,10 @@ export async function handleIngestDirectory(): Promise<{
     return { status: stateRes.status, body: stateRes.body };
   }
 
-  const kpis = stateRes.snapshot.exists && stateRes.snapshot.data
-    ? extractStoredKpis(stateRes.snapshot.data.kpis)
-    : [];
+  const kpis =
+    stateRes.snapshot.exists && stateRes.snapshot.data
+      ? extractStoredKpis(stateRes.snapshot.data.kpis)
+      : [];
 
   return {
     status: 200,
@@ -196,7 +281,7 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
       status: 400,
       body: {
         ok: false,
-        error: 'صيغة الطلب غير صالحة. يجب إرسال كائن JSON يحتوي بيانات المؤشر والشهر والنسبة.',
+        error: 'صيغة الطلب غير صالحة. يجب إرسال كائن JSON يحتوي بيانات المؤشر والأشهر والنسب.',
       },
     };
   }
@@ -204,21 +289,42 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
   const root = rawBody as Record<string, unknown>;
   const rootPeriod = normalizePeriod(root.period ?? root.month ?? root.date);
   const rootSourceApp = firstNonEmptyString(root.sourceApp, root.source_app, root.source, root.app);
+  // Default to full replacement of any previously saved/manual values for the exported KPIs
+  const replaceExisting = root.replaceExisting !== false && root.clearManual !== false;
 
-  let rawItems: RawIngestItem[];
+  let baseItems: RawIngestItem[];
   if (Array.isArray(root.items)) {
-    rawItems = root.items.filter(
+    baseItems = root.items.filter(
       (x): x is RawIngestItem => Boolean(x) && typeof x === 'object' && !Array.isArray(x)
     );
   } else if (Array.isArray(root.results)) {
-    rawItems = root.results.filter(
+    baseItems = root.results.filter(
+      (x): x is RawIngestItem => Boolean(x) && typeof x === 'object' && !Array.isArray(x)
+    );
+  } else if (Array.isArray(root.records)) {
+    baseItems = root.records.filter(
       (x): x is RawIngestItem => Boolean(x) && typeof x === 'object' && !Array.isArray(x)
     );
   } else {
-    rawItems = [root as RawIngestItem];
+    baseItems = [root as RawIngestItem];
   }
 
-  if (rawItems.length === 0) {
+  const rawItems = expandNestedItems(baseItems);
+
+  const explicitClearCodes: string[] = [];
+  if (Array.isArray(root.clearPolicyCodes)) {
+    for (const c of root.clearPolicyCodes) {
+      if (typeof c === 'string' && c.trim()) explicitClearCodes.push(c.trim());
+    }
+  }
+  const explicitClearIds: string[] = [];
+  if (Array.isArray(root.clearKpiIds)) {
+    for (const id of root.clearKpiIds) {
+      if (typeof id === 'string' && id.trim()) explicitClearIds.push(id.trim());
+    }
+  }
+
+  if (rawItems.length === 0 && explicitClearCodes.length === 0 && explicitClearIds.length === 0) {
     return {
       status: 400,
       body: { ok: false, error: 'لا توجد نتائج مؤشرات داخل الطلب.' },
@@ -227,7 +333,7 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
   if (rawItems.length > MAX_BATCH_ITEMS) {
     return {
       status: 400,
-      body: { ok: false, error: `الحد الأقصى للدفعة الواحدة هو ${MAX_BATCH_ITEMS} مؤشر.` },
+      body: { ok: false, error: `الحد الأقصى للدفعة الواحدة هو ${MAX_BATCH_ITEMS} سجل شهري.` },
     };
   }
 
@@ -248,11 +354,38 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
 
   const currentData = stateRes.snapshot.data;
   const storedKpis = extractStoredKpis(currentData.kpis);
-
-  const nextRecords: Record<string, Record<string, unknown>> = { ...currentData.records };
-  const applied: IngestAppliedItem[] = [];
-  const rejected: IngestRejectedItem[] = [];
   const now = new Date().toISOString();
+
+  interface PreparedWrite {
+    matched: StoredKpiSummary;
+    period: string;
+    roundedValue: number;
+    numerator: number | null;
+    denominator: number | null;
+    sourceApp?: string;
+    incomingNote: string;
+  }
+
+  const preparedWrites: PreparedWrite[] = [];
+  const rejected: IngestRejectedItem[] = [];
+  const affectedKpiIds = new Set<string>();
+  const sourceAppByKpiId = new Map<string, string>();
+
+  // Resolve explicit clear targets (if an external app links a KPI that currently has 0 months)
+  for (const code of explicitClearCodes) {
+    const matched = matchStoredKpi(storedKpis, '', code, '');
+    if (matched) {
+      affectedKpiIds.add(matched.id);
+      if (rootSourceApp) sourceAppByKpiId.set(matched.id, rootSourceApp);
+    }
+  }
+  for (const id of explicitClearIds) {
+    const matched = matchStoredKpi(storedKpis, id, '', '');
+    if (matched) {
+      affectedKpiIds.add(matched.id);
+      if (rootSourceApp) sourceAppByKpiId.set(matched.id, rootSourceApp);
+    }
+  }
 
   for (let idx = 0; idx < rawItems.length; idx++) {
     const item = rawItems[idx];
@@ -267,20 +400,7 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
     const reqName = firstNonEmptyString(item.kpiName, item.kpi_name, item.name);
     const identifier = reqCode || reqId || reqName || `#${idx + 1}`;
 
-    // Match KPI card: exact id -> case-insensitive policyCode -> exact trimmed name
-    let matched: StoredKpiSummary | undefined;
-    if (reqId) {
-      matched = storedKpis.find((k) => k.id === reqId);
-    }
-    if (!matched && reqCode) {
-      const codeLower = reqCode.toLowerCase();
-      matched = storedKpis.find((k) => k.policyCode.toLowerCase() === codeLower);
-    }
-    if (!matched && reqName) {
-      const nameLower = reqName.toLowerCase();
-      matched = storedKpis.find((k) => k.name.toLowerCase() === nameLower);
-    }
-
+    const matched = matchStoredKpi(storedKpis, reqId, reqCode, reqName);
     if (!matched) {
       rejected.push({
         index: idx,
@@ -295,7 +415,7 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
       rejected.push({
         index: idx,
         identifier,
-        error: 'صيغة الشهر مطلوبة (مثال: 2026-04 أو 2026-04-15).',
+        error: 'صيغة الشهر مطلوبة لكل سجل (مثال: 2026-04 أو 2026-04-15).',
       });
       continue;
     }
@@ -333,36 +453,23 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
       undefined;
     const incomingNote = firstNonEmptyString(item.note, item.notes);
 
-    const existingMonth = { ...(nextRecords[period] || {}) };
-    const existingEntry = (existingMonth[matched.id] || {}) as Record<string, unknown>;
-    const finalNote =
-      incomingNote || (typeof existingEntry.note === 'string' ? existingEntry.note : undefined);
+    affectedKpiIds.add(matched.id);
+    if (sourceApp) {
+      sourceAppByKpiId.set(matched.id, sourceApp);
+    }
 
-    const nextEntry: Record<string, unknown> = {
-      kpiId: matched.id,
-      value: roundedValue,
-      updatedAt: now,
-      autoReceived: true,
-    };
-    if (numerator !== null) nextEntry.numerator = numerator;
-    if (denominator !== null) nextEntry.denominator = denominator;
-    if (finalNote) nextEntry.note = finalNote.slice(0, 500);
-    if (sourceApp) nextEntry.sourceApp = sourceApp.slice(0, 120);
-
-    existingMonth[matched.id] = nextEntry;
-    nextRecords[period] = existingMonth;
-
-    applied.push({
-      kpiId: matched.id,
-      policyCode: matched.policyCode,
-      name: matched.name,
+    preparedWrites.push({
+      matched,
       period,
-      value: roundedValue,
+      roundedValue,
+      numerator,
+      denominator,
       sourceApp,
+      incomingNote,
     });
   }
 
-  if (applied.length === 0) {
+  if (preparedWrites.length === 0 && affectedKpiIds.size === 0) {
     return {
       status: 400,
       body: {
@@ -373,8 +480,79 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
     };
   }
 
+  // Deep-clone month buckets we touch
+  const nextRecords: Record<string, Record<string, unknown>> = {};
+  for (const [periodKey, monthBucket] of Object.entries(currentData.records)) {
+    nextRecords[periodKey] = { ...monthBucket };
+  }
+
+  // Clear ALL previously saved/manual values across ALL months for every exported KPI card
+  let clearedEntriesCount = 0;
+  if (replaceExisting && affectedKpiIds.size > 0) {
+    for (const periodKey of Object.keys(nextRecords)) {
+      const monthBucket = nextRecords[periodKey];
+      for (const kpiId of affectedKpiIds) {
+        if (Object.prototype.hasOwnProperty.call(monthBucket, kpiId)) {
+          delete monthBucket[kpiId];
+          clearedEntriesCount++;
+        }
+      }
+      if (Object.keys(monthBucket).length === 0) {
+        delete nextRecords[periodKey];
+      }
+    }
+  }
+
+  const applied: IngestAppliedItem[] = [];
+  for (const write of preparedWrites) {
+    const existingMonth = nextRecords[write.period] ? { ...nextRecords[write.period] } : {};
+    const existingEntry = (existingMonth[write.matched.id] || {}) as Record<string, unknown>;
+    const finalNote =
+      write.incomingNote ||
+      (!replaceExisting && typeof existingEntry.note === 'string' ? existingEntry.note : undefined);
+
+    const nextEntry: Record<string, unknown> = {
+      kpiId: write.matched.id,
+      value: write.roundedValue,
+      updatedAt: now,
+      autoReceived: true,
+    };
+    if (write.numerator !== null) nextEntry.numerator = write.numerator;
+    if (write.denominator !== null) nextEntry.denominator = write.denominator;
+    if (finalNote) nextEntry.note = finalNote.slice(0, 500);
+    if (write.sourceApp) nextEntry.sourceApp = write.sourceApp.slice(0, 120);
+
+    existingMonth[write.matched.id] = nextEntry;
+    nextRecords[write.period] = existingMonth;
+
+    applied.push({
+      kpiId: write.matched.id,
+      policyCode: write.matched.policyCode,
+      name: write.matched.name,
+      period: write.period,
+      value: write.roundedValue,
+      sourceApp: write.sourceApp,
+    });
+  }
+
+  // Automatically mark exported KPI cards as auto_push so manual values won't override them
+  const nextKpis = currentData.kpis.map((rawKpi) => {
+    if (!rawKpi || typeof rawKpi !== 'object' || Array.isArray(rawKpi)) return rawKpi;
+    const obj = rawKpi as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    if (!id || !affectedKpiIds.has(id)) return rawKpi;
+    const nextSourceApp =
+      sourceAppByKpiId.get(id) ||
+      (typeof obj.sourceAppName === 'string' ? obj.sourceAppName.trim() : undefined);
+    return {
+      ...obj,
+      receiveMode: 'auto_push',
+      ...(nextSourceApp ? { sourceAppName: nextSourceApp.slice(0, 120) } : {}),
+    };
+  });
+
   const saveRes = await saveTursoState({
-    kpis: currentData.kpis,
+    kpis: nextKpis,
     records: nextRecords,
     organization: currentData.organization,
   });
@@ -387,6 +565,9 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
     status: 200,
     body: {
       ok: true,
+      replaceExisting,
+      clearedKpisCount: affectedKpiIds.size,
+      clearedEntriesCount,
       appliedCount: applied.length,
       rejectedCount: rejected.length,
       applied,

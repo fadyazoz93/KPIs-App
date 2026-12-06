@@ -156,24 +156,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const buildCardPushPayload = (policyCode: string, sourceApp?: string) => {
     const code = (policyCode || 'KPI-01').trim().toUpperCase();
-    const now = new Date();
-    const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const year = new Date().getFullYear();
     const payload: Record<string, unknown> = {
-      policyCode: code,
-      period: currentPeriod,
-      value: 92.5,
+      replaceExisting: true,
+      ...(sourceApp?.trim() ? { sourceApp: sourceApp.trim() } : {}),
+      items: [
+        { policyCode: code, period: `${year}-01`, value: 89.4 },
+        { policyCode: code, period: `${year}-02`, value: 92.5 },
+      ],
     };
-    if (sourceApp?.trim()) {
-      payload.sourceApp = sourceApp.trim();
-    }
     return JSON.stringify(payload, null, 2);
   };
 
   const buildCardFetchSnippet = (policyCode: string, sourceApp?: string) => {
     const code = (policyCode || 'KPI-01').trim().toUpperCase();
-    const now = new Date();
-    const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    return `await fetch('${ingestEndpointUrl}', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify({\n    policyCode: '${code}',\n    period: '${currentPeriod}',\n    value: finalComplianceRate,${sourceApp?.trim() ? `\n    sourceApp: '${sourceApp.trim().replace(/'/g, "\\'")}',` : ''}\n  }),\n});`;
+    return `await fetch('${ingestEndpointUrl}', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify({\n    replaceExisting: true,${sourceApp?.trim() ? `\n    sourceApp: '${sourceApp.trim().replace(/'/g, "\\'")}',` : ''}\n    items: allMonthlyResults.map((m) => ({\n      policyCode: '${code}',\n      period: m.period, // مثال: '2026-01'\n      value: m.complianceRate,\n    })),\n  }),\n});`;
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -813,7 +810,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>استقبال النتائج تلقائياً من التطبيقات الأخرى (التصدير إلى هذا التطبيق)</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              اجعل أي تطبيق خارجي (نظافة الأيدي، الترصد، التطعيم، التقييمات الدورية...) يُرسل نسبة الالتزام النهائية إلى الرابط التالي لتُسكَّن تلقائياً في الشهر والكارت المطابق لكود السياسة.
+              اربط أي تطبيق خارجي (نظافة الأيدي، الترصد، التطعيم، التقييمات الدورية...) ليُصدّر جميع الأشهر المسجلة لديه دفعة واحدة دون تحديد شهر معين؛ حيث يقوم النظام تلقائياً بإلغاء أي قيم محفوظة يدوياً سابقاً للمؤشرات المُصدَّرة وتسكين كل شهر في مكانه الصحيح.
             </p>
           </div>
           <button
@@ -842,7 +839,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {ingestEndpointUrl}
           </code>
           <span className="text-[11px] text-slate-500 shrink-0">
-            يدعم إرسال مؤشر واحد أو عدة مؤشرات دفعة واحدة
+            يُصدّر جميع الأشهر ويستبدل القيم اليدوية تلقائياً
           </span>
         </div>
 
@@ -851,8 +848,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
               {(
                 [
-                  ['single', 'مؤشر واحد (JSON)'],
-                  ['batch', 'عدة مؤشرات دفعة واحدة'],
+                  ['single', 'مؤشر واحد (كل الأشهر)'],
+                  ['batch', 'عدة مؤشرات (كل الأشهر)'],
                   ['fetch', 'كود الإرسال (JavaScript)'],
                 ] as const
               ).map(([tab, label]) => (
@@ -876,17 +873,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={() => {
                 const firstCode = kpis[0]?.policyCode || 'IPC-01';
                 const secondCode = kpis[1]?.policyCode || 'IPC-02';
+                const year = new Date().getFullYear();
                 const snippet =
                   ingestSnippetTab === 'single'
                     ? buildCardPushPayload(firstCode, kpis[0]?.sourceAppName || 'WHO Hand Hygiene')
                     : ingestSnippetTab === 'batch'
                       ? JSON.stringify(
                           {
-                            period: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+                            replaceExisting: true,
                             sourceApp: 'التقييمات الدورية',
                             items: [
-                              { policyCode: firstCode, value: 92.5 },
-                              { policyCode: secondCode, value: 88.0 },
+                              { policyCode: firstCode, period: `${year}-01`, value: 91.0 },
+                              { policyCode: firstCode, period: `${year}-02`, value: 92.5 },
+                              { policyCode: secondCode, period: `${year}-01`, value: 86.5 },
+                              { policyCode: secondCode, period: `${year}-02`, value: 88.0 },
                             ],
                           },
                           null,
@@ -918,11 +918,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               : ingestSnippetTab === 'batch'
                 ? JSON.stringify(
                     {
-                      period: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+                      replaceExisting: true,
                       sourceApp: 'التقييمات الدورية',
                       items: [
-                        { policyCode: kpis[0]?.policyCode || 'IPC-01', value: 92.5 },
-                        { policyCode: kpis[1]?.policyCode || 'IPC-02', value: 88.0 },
+                        {
+                          policyCode: kpis[0]?.policyCode || 'IPC-01',
+                          period: `${new Date().getFullYear()}-01`,
+                          value: 91.0,
+                        },
+                        {
+                          policyCode: kpis[0]?.policyCode || 'IPC-01',
+                          period: `${new Date().getFullYear()}-02`,
+                          value: 92.5,
+                        },
+                        {
+                          policyCode: kpis[1]?.policyCode || 'IPC-02',
+                          period: `${new Date().getFullYear()}-01`,
+                          value: 86.5,
+                        },
+                        {
+                          policyCode: kpis[1]?.policyCode || 'IPC-02',
+                          period: `${new Date().getFullYear()}-02`,
+                          value: 88.0,
+                        },
                       ],
                     },
                     null,
@@ -935,7 +953,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </pre>
 
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            يمكن للتطبيق الآخر أيضاً طلب <code dir="ltr" className="font-mono text-slate-700">GET /api/ingest</code> للحصول تلقائياً على قائمة أكواد وأسماء الكروت المتاحة هنا دون الحاجة لأي مفتاح سري.
+            عند كل عملية تصدير، يتم تلقائياً مسح أي قيم يدوية سابقة للمؤشرات المُصدَّرة عبر كافة الأشهر واستبدالها بالبيانات الواردة، مع تحويل الكارت تلقائياً لوضع الاستقبال التلقائي. كما يدعم <code dir="ltr" className="font-mono text-slate-700">GET /api/ingest</code> جلب قائمة الكروت المتاحة دون أي مفتاح سري.
           </p>
         </div>
       </div>
