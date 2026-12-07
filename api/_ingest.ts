@@ -228,7 +228,7 @@ function matchStoredKpi(
   return undefined;
 }
 
-export async function handleIngestDirectory(): Promise<{
+export async function handleIngestDirectory(lockedKpiTarget?: string): Promise<{
   status: number;
   body: Record<string, unknown>;
 }> {
@@ -252,17 +252,46 @@ export async function handleIngestDirectory(): Promise<{
       ? extractStoredKpis(stateRes.snapshot.data.kpis)
       : [];
 
+  const target = (lockedKpiTarget || '').trim();
+  if (target) {
+    const matched = matchStoredKpi(kpis, target, target, target);
+    if (!matched) {
+      return {
+        status: 404,
+        body: {
+          ok: false,
+          error: `لم يتم العثور على كارت مؤشر مطابق لـ "${target}" في ميزان الأداء.`,
+        },
+      };
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        locked: true,
+        endpoint: `/api/ingest/${encodeURIComponent(matched.id)}`,
+        kpi: matched,
+        kpis: [matched],
+      },
+    };
+  }
+
   return {
     status: 200,
     body: {
       ok: true,
+      locked: false,
       endpoint: '/api/ingest',
       kpis,
     },
   };
 }
 
-export async function handleIngestPush(rawBody: unknown): Promise<{
+export async function handleIngestPush(
+  rawBody: unknown,
+  lockedKpiTarget?: string
+): Promise<{
   status: number;
   body: Record<string, unknown>;
 }> {
@@ -311,20 +340,27 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
 
   const rawItems = expandNestedItems(baseItems);
 
+  const lockedTarget = (lockedKpiTarget || '').trim();
+
   const explicitClearCodes: string[] = [];
-  if (Array.isArray(root.clearPolicyCodes)) {
+  if (!lockedTarget && Array.isArray(root.clearPolicyCodes)) {
     for (const c of root.clearPolicyCodes) {
       if (typeof c === 'string' && c.trim()) explicitClearCodes.push(c.trim());
     }
   }
   const explicitClearIds: string[] = [];
-  if (Array.isArray(root.clearKpiIds)) {
+  if (!lockedTarget && Array.isArray(root.clearKpiIds)) {
     for (const id of root.clearKpiIds) {
       if (typeof id === 'string' && id.trim()) explicitClearIds.push(id.trim());
     }
   }
 
-  if (rawItems.length === 0 && explicitClearCodes.length === 0 && explicitClearIds.length === 0) {
+  if (
+    !lockedTarget &&
+    rawItems.length === 0 &&
+    explicitClearCodes.length === 0 &&
+    explicitClearIds.length === 0
+  ) {
     return {
       status: 400,
       body: { ok: false, error: 'لا توجد نتائج مؤشرات داخل الطلب.' },
@@ -356,6 +392,20 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
   const storedKpis = extractStoredKpis(currentData.kpis);
   const now = new Date().toISOString();
 
+  let lockedKpi: StoredKpiSummary | undefined;
+  if (lockedTarget) {
+    lockedKpi = matchStoredKpi(storedKpis, lockedTarget, lockedTarget, lockedTarget);
+    if (!lockedKpi) {
+      return {
+        status: 404,
+        body: {
+          ok: false,
+          error: `رابط الاستقبال يشير إلى مؤشر غير موجود ("${lockedTarget}"). تأكد من نسخ الرابط الصحيح من إعدادات ميزان الأداء وحفظ البطاقات في Turso.`,
+        },
+      };
+    }
+  }
+
   interface PreparedWrite {
     matched: StoredKpiSummary;
     period: string;
@@ -371,19 +421,27 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
   const affectedKpiIds = new Set<string>();
   const sourceAppByKpiId = new Map<string, string>();
 
-  // Resolve explicit clear targets (if an external app links a KPI that currently has 0 months)
-  for (const code of explicitClearCodes) {
-    const matched = matchStoredKpi(storedKpis, '', code, '');
-    if (matched) {
-      affectedKpiIds.add(matched.id);
-      if (rootSourceApp) sourceAppByKpiId.set(matched.id, rootSourceApp);
+  if (lockedKpi) {
+    // Strictly lock all clears & writes to this single KPI card only (zero overlap with other cards)
+    affectedKpiIds.add(lockedKpi.id);
+    if (rootSourceApp) {
+      sourceAppByKpiId.set(lockedKpi.id, rootSourceApp);
     }
-  }
-  for (const id of explicitClearIds) {
-    const matched = matchStoredKpi(storedKpis, id, '', '');
-    if (matched) {
-      affectedKpiIds.add(matched.id);
-      if (rootSourceApp) sourceAppByKpiId.set(matched.id, rootSourceApp);
+  } else {
+    // Resolve explicit clear targets (if an external app links a KPI that currently has 0 months)
+    for (const code of explicitClearCodes) {
+      const matched = matchStoredKpi(storedKpis, '', code, '');
+      if (matched) {
+        affectedKpiIds.add(matched.id);
+        if (rootSourceApp) sourceAppByKpiId.set(matched.id, rootSourceApp);
+      }
+    }
+    for (const id of explicitClearIds) {
+      const matched = matchStoredKpi(storedKpis, id, '', '');
+      if (matched) {
+        affectedKpiIds.add(matched.id);
+        if (rootSourceApp) sourceAppByKpiId.set(matched.id, rootSourceApp);
+      }
     }
   }
 
@@ -398,9 +456,11 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
       item.code
     );
     const reqName = firstNonEmptyString(item.kpiName, item.kpi_name, item.name);
-    const identifier = reqCode || reqId || reqName || `#${idx + 1}`;
+    const identifier = lockedKpi
+      ? lockedKpi.policyCode || lockedKpi.id
+      : reqCode || reqId || reqName || `#${idx + 1}`;
 
-    const matched = matchStoredKpi(storedKpis, reqId, reqCode, reqName);
+    const matched = lockedKpi || matchStoredKpi(storedKpis, reqId, reqCode, reqName);
     if (!matched) {
       rejected.push({
         index: idx,
@@ -565,6 +625,15 @@ export async function handleIngestPush(rawBody: unknown): Promise<{
     status: 200,
     body: {
       ok: true,
+      ...(lockedKpi
+        ? {
+            lockedKpi: {
+              id: lockedKpi.id,
+              policyCode: lockedKpi.policyCode,
+              name: lockedKpi.name,
+            },
+          }
+        : {}),
       replaceExisting,
       clearedKpisCount: affectedKpiIds.size,
       clearedEntriesCount,

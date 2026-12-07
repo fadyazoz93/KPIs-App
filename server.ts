@@ -69,20 +69,40 @@ async function startServer() {
   });
 
   // External apps push KPI compliance results directly into this app's matching card and month
-  app.options('/api/ingest', (_req: Request, res: Response) => {
+  app.options(['/api/ingest', '/api/ingest/:kpi'], (_req: Request, res: Response) => {
     applyIngestCorsHeaders(res);
     res.status(204).end();
   });
 
-  app.get('/api/ingest', async (_req: Request, res: Response) => {
+  app.get('/api/ingest', async (req: Request, res: Response) => {
     applyIngestCorsHeaders(res);
-    const result = await handleIngestDirectory();
+    const q = req.query.kpi ?? req.query.kpiId ?? req.query.policyCode ?? req.query.code;
+    const kpiTarget = typeof q === 'string' && q.trim() ? q.trim() : undefined;
+    const result = await handleIngestDirectory(kpiTarget);
     res.status(result.status).json(result.body);
   });
 
   app.post('/api/ingest', async (req: Request, res: Response) => {
     applyIngestCorsHeaders(res);
-    const result = await handleIngestPush(req.body);
+    const q = req.query.kpi ?? req.query.kpiId ?? req.query.policyCode ?? req.query.code;
+    const kpiTarget = typeof q === 'string' && q.trim() ? q.trim() : undefined;
+    const result = await handleIngestPush(req.body, kpiTarget);
+    res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/ingest/:kpi', async (req: Request, res: Response) => {
+    applyIngestCorsHeaders(res);
+    const rawParam = req.params.kpi;
+    const kpiTarget = (Array.isArray(rawParam) ? rawParam[0] : rawParam || '').trim();
+    const result = await handleIngestDirectory(kpiTarget);
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/ingest/:kpi', async (req: Request, res: Response) => {
+    applyIngestCorsHeaders(res);
+    const rawParam = req.params.kpi;
+    const kpiTarget = (Array.isArray(rawParam) ? rawParam[0] : rawParam || '').trim();
+    const result = await handleIngestPush(req.body, kpiTarget);
     res.status(result.status).json(result.body);
   });
 

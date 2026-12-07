@@ -154,23 +154,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsFormOpen(true);
   };
 
-  const buildCardPushPayload = (policyCode: string, sourceApp?: string) => {
-    const code = (policyCode || 'KPI-01').trim().toUpperCase();
+  const getKpiIngestUrl = (kpiIdOrCode: string) => {
+    const token = (kpiIdOrCode || 'KPI-01').trim();
+    return `${ingestEndpointUrl}/${encodeURIComponent(token)}`;
+  };
+
+  const buildCardPushPayload = (sourceApp?: string) => {
     const year = new Date().getFullYear();
     const payload: Record<string, unknown> = {
       replaceExisting: true,
       ...(sourceApp?.trim() ? { sourceApp: sourceApp.trim() } : {}),
       items: [
-        { policyCode: code, period: `${year}-01`, value: 89.4 },
-        { policyCode: code, period: `${year}-02`, value: 92.5 },
+        { period: `${year}-01`, value: 89.4 },
+        { period: `${year}-02`, value: 92.5 },
       ],
     };
     return JSON.stringify(payload, null, 2);
   };
 
-  const buildCardFetchSnippet = (policyCode: string, sourceApp?: string) => {
-    const code = (policyCode || 'KPI-01').trim().toUpperCase();
-    return `await fetch('${ingestEndpointUrl}', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify({\n    replaceExisting: true,${sourceApp?.trim() ? `\n    sourceApp: '${sourceApp.trim().replace(/'/g, "\\'")}',` : ''}\n    items: allMonthlyResults.map((m) => ({\n      policyCode: '${code}',\n      period: m.period, // مثال: '2026-01'\n      value: m.complianceRate,\n    })),\n  }),\n});`;
+  const buildCardFetchSnippet = (kpiIdOrCode: string, sourceApp?: string) => {
+    const cardUrl = getKpiIngestUrl(kpiIdOrCode);
+    return `await fetch('${cardUrl}', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify({\n    replaceExisting: true,${sourceApp?.trim() ? `\n    sourceApp: '${sourceApp.trim().replace(/'/g, "\\'")}',` : ''}\n    items: allMonthlyResults.map((m) => ({\n      period: m.period, // مثال: '2026-01'\n      value: m.complianceRate,\n    })),\n  }),\n});`;
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -509,16 +513,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-slate-700">
-                        رابط الاستقبال (POST) لهذا الكارت:
+                        رابط الاستقبال الخاص بهذا المؤشر فقط (معزول لمنع التداخل):
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() =>
                             void copyToClipboard(
-                              ingestEndpointUrl,
+                              getKpiIngestUrl(editingId || form.policyCode || 'KPI-01'),
                               'form-url',
-                              'تم نسخ رابط الاستقبال بنجاح.'
+                              'تم نسخ الرابط الخاص بهذا المؤشر بنجاح.'
                             )
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0284C7] bg-white border border-sky-200 hover:bg-sky-50 rounded-lg transition-colors"
@@ -528,15 +532,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ) : (
                             <Copy className="w-3 h-3" />
                           )}
-                          <span>نسخ الرابط</span>
+                          <span>نسخ رابط المؤشر</span>
                         </button>
                         <button
                           type="button"
                           onClick={() =>
                             void copyToClipboard(
-                              buildCardFetchSnippet(form.policyCode, form.sourceAppName),
+                              buildCardFetchSnippet(
+                                editingId || form.policyCode || 'KPI-01',
+                                form.sourceAppName
+                              ),
                               'form-fetch',
-                              'تم نسخ كود التصدير الجاهز لهذا الكارت.'
+                              'تم نسخ كود التصدير الجاهز لهذا المؤشر.'
                             )
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg transition-colors"
@@ -546,7 +553,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ) : (
                             <Copy className="w-3 h-3" />
                           )}
-                          <span>نسخ كود التصدير للكارت</span>
+                          <span>نسخ كود التصدير</span>
                         </button>
                       </div>
                     </div>
@@ -554,7 +561,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       dir="ltr"
                       className="px-3 py-2 text-[11px] font-mono text-left bg-white border border-slate-200 rounded-lg text-slate-700 overflow-x-auto"
                     >
-                      POST {ingestEndpointUrl}
+                      POST {getKpiIngestUrl(editingId || form.policyCode || 'KPI-01')}
                     </div>
                   </div>
                 </div>
@@ -669,6 +676,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <>
                         <button
                           type="button"
+                          onClick={() =>
+                            void copyToClipboard(
+                              getKpiIngestUrl(kpi.id),
+                              `mob-url-${kpi.id}`,
+                              `تم نسخ رابط الاستقبال الخاص بمؤشر "${kpi.name}".`
+                            )
+                          }
+                          className="touch-target inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0284C7] bg-sky-50/90 rounded-xl"
+                        >
+                          {copiedKey === `mob-url-${kpi.id}` ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>رابط المؤشر</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => openEditForm(kpi)}
                           className="touch-target flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0D9488] bg-teal-50/80 rounded-xl"
                         >
@@ -759,13 +784,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               type="button"
                               onClick={() =>
                                 void copyToClipboard(
-                                  buildCardFetchSnippet(kpi.policyCode, kpi.sourceAppName),
+                                  getKpiIngestUrl(kpi.id),
                                   `row-${kpi.id}`,
-                                  `تم نسخ كود التصدير لكارت "${kpi.policyCode}".`
+                                  `تم نسخ رابط الاستقبال الخاص بمؤشر "${kpi.name}".`
                                 )
                               }
                               className="p-2 text-slate-500 hover:text-[#0284C7] hover:bg-sky-50 rounded-lg transition-colors"
-                              title="نسخ كود التصدير التلقائي لهذا الكارت"
+                              title="نسخ رابط الاستقبال الخاص بهذا المؤشر"
                             >
                               {copiedKey === `row-${kpi.id}` ? (
                                 <Check className="w-4 h-4 text-emerald-600" />
@@ -802,55 +827,95 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* External Push Ingest Endpoint Card */}
-      <div className="clinical-card p-6 space-y-4">
+      <div className="clinical-card p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Send className="w-4 h-4 text-[#0D9488]" />
-              <span>استقبال النتائج تلقائياً من التطبيقات الأخرى (التصدير إلى هذا التطبيق)</span>
+              <span>روابط الاستقبال المستقلة لكل مؤشر (منع التداخل بين المؤشرات)</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              اربط أي تطبيق خارجي (نظافة الأيدي، الترصد، التطعيم، التقييمات الدورية...) ليُصدّر جميع الأشهر المسجلة لديه دفعة واحدة دون تحديد شهر معين؛ حيث يقوم النظام تلقائياً بإلغاء أي قيم محفوظة يدوياً سابقاً للمؤشرات المُصدَّرة وتسكين كل شهر في مكانه الصحيح.
+              لكل مؤشر رابط استقبال خاص ومعزول تماماً؛ عند التصدير إليه يتم مسح القيم اليدوية السابقة لهذا المؤشر فقط وتسكين جميع أشهره تلقائياً دون التأثير على أي مؤشر آخر.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              void copyToClipboard(
-                ingestEndpointUrl,
-                'main-endpoint',
-                'تم نسخ رابط استقبال النتائج بنجاح.'
-              )
-            }
-            className="touch-target inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 rounded-xl transition-colors whitespace-nowrap shrink-0"
-          >
-            {copiedKey === 'main-endpoint' ? (
-              <Check className="w-3.5 h-3.5" />
-            ) : (
-              <Copy className="w-3.5 h-3.5" />
-            )}
-            <span>نسخ رابط الاستقبال</span>
-          </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <span className="text-xs font-bold text-[#0D9488] shrink-0">POST</span>
-          <code dir="ltr" className="text-xs font-mono text-slate-800 break-all flex-1 text-left">
-            {ingestEndpointUrl}
-          </code>
-          <span className="text-[11px] text-slate-500 shrink-0">
-            يُصدّر جميع الأشهر ويستبدل القيم اليدوية تلقائياً
-          </span>
-        </div>
+        {/* Dedicated Per-KPI URLs List */}
+        {kpis.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-slate-800">
+              الرابط الخاص لكل مؤشر (انسخ الرابط وضعه في التطبيق المصدر):
+            </div>
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white">
+              {kpis.map((kpi) => {
+                const kpiUrl = getKpiIngestUrl(kpi.id);
+                return (
+                  <div
+                    key={kpi.id}
+                    className="p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 hover:bg-slate-50/70 transition-colors"
+                  >
+                    <div className="min-w-0 lg:w-64 shrink-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] font-bold text-[#0D9488]">
+                          {kpi.policyCode}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-900 truncate">
+                          {kpi.name}
+                        </span>
+                      </div>
+                      {kpi.sourceAppName && (
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          المصدر: {kpi.sourceAppName}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0 flex items-center gap-2 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+                      <span className="text-[10px] font-bold text-[#0D9488] shrink-0">POST</span>
+                      <code
+                        dir="ltr"
+                        className="text-[11px] font-mono text-slate-700 truncate flex-1 text-left"
+                        title={kpiUrl}
+                      >
+                        {kpiUrl}
+                      </code>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyToClipboard(
+                            kpiUrl,
+                            `card-url-${kpi.id}`,
+                            `تم نسخ رابط الاستقبال الخاص بمؤشر "${kpi.name}".`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        {copiedKey === `card-url-${kpi.id}` ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>نسخ الرابط</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
               {(
                 [
-                  ['single', 'مؤشر واحد (كل الأشهر)'],
-                  ['batch', 'عدة مؤشرات (كل الأشهر)'],
+                  ['single', 'صيغة JSON لرابط مؤشر خاص'],
                   ['fetch', 'كود الإرسال (JavaScript)'],
+                  ['batch', 'الرابط العام (اختياري)'],
                 ] as const
               ).map(([tab, label]) => (
                 <button
@@ -871,12 +936,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => {
+                const firstId = kpis[0]?.id || 'kpi-01';
                 const firstCode = kpis[0]?.policyCode || 'IPC-01';
                 const secondCode = kpis[1]?.policyCode || 'IPC-02';
                 const year = new Date().getFullYear();
                 const snippet =
                   ingestSnippetTab === 'single'
-                    ? buildCardPushPayload(firstCode, kpis[0]?.sourceAppName || 'WHO Hand Hygiene')
+                    ? buildCardPushPayload(kpis[0]?.sourceAppName || 'WHO Hand Hygiene')
                     : ingestSnippetTab === 'batch'
                       ? JSON.stringify(
                           {
@@ -892,7 +958,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           null,
                           2
                         )
-                      : buildCardFetchSnippet(firstCode, kpis[0]?.sourceAppName || 'WHO Hand Hygiene');
+                      : buildCardFetchSnippet(firstId, kpis[0]?.sourceAppName || 'WHO Hand Hygiene');
                 void copyToClipboard(snippet, 'snippet-copy', 'تم نسخ نموذج التصدير بنجاح.');
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
@@ -911,10 +977,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="p-3.5 rounded-xl bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto leading-relaxed text-left"
           >
             {ingestSnippetTab === 'single'
-              ? buildCardPushPayload(
-                  kpis[0]?.policyCode || 'IPC-01',
-                  kpis[0]?.sourceAppName || 'WHO Hand Hygiene'
-                )
+              ? buildCardPushPayload(kpis[0]?.sourceAppName || 'WHO Hand Hygiene')
               : ingestSnippetTab === 'batch'
                 ? JSON.stringify(
                     {
@@ -947,13 +1010,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     2
                   )
                 : buildCardFetchSnippet(
-                    kpis[0]?.policyCode || 'IPC-01',
+                    kpis[0]?.id || 'kpi-01',
                     kpis[0]?.sourceAppName || 'WHO Hand Hygiene'
                   )}
           </pre>
 
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            عند كل عملية تصدير، يتم تلقائياً مسح أي قيم يدوية سابقة للمؤشرات المُصدَّرة عبر كافة الأشهر واستبدالها بالبيانات الواردة، مع تحويل الكارت تلقائياً لوضع الاستقبال التلقائي. كما يدعم <code dir="ltr" className="font-mono text-slate-700">GET /api/ingest</code> جلب قائمة الكروت المتاحة دون أي مفتاح سري.
+            عند استخدام الرابط الخاص بكل مؤشر (<code dir="ltr" className="font-mono text-slate-700">/api/ingest/&lt;kpiId&gt;</code>) لا يحتاج التطبيق الآخر لإرسال <code dir="ltr" className="font-mono text-slate-700">policyCode</code>، كما يضمن العزل التام عدم مسح أو تعديل أي مؤشر آخر. ويدعم أيضاً <code dir="ltr" className="font-mono text-slate-700">GET</code> على نفس الرابط للتحقق من اسم المؤشر المرتبط به.
           </p>
         </div>
       </div>
