@@ -41,6 +41,7 @@ export async function loadStateFromTurso(fresh = false): Promise<TursoLoadResult
     const response = await fetch(url, {
       method: 'GET',
       headers,
+      cache: 'no-store',
     });
 
     if (response.status === 304) {

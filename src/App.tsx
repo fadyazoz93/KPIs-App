@@ -168,28 +168,61 @@ export default function App() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [mobileDrawerOpen]);
 
-  // Single initial read from server cache / Turso (at most 1 row read on cold start, 0 on refresh)
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const res = await loadStateFromTurso(false);
-      if (!active || !res.configured || !res.exists || !res.data) return;
-      if (Array.isArray(res.data.kpis)) {
-        setKpis(res.data.kpis);
-      }
-      if (res.data.records && typeof res.data.records === 'object') {
-        setRecords(res.data.records);
+  const lastSyncCheckRef = useRef<number>(0);
+
+  const syncFromTursoSilently = async (options?: {
+    forceFresh?: boolean;
+    updateEntryPeriod?: boolean;
+    bypassThrottle?: boolean;
+  }) => {
+    const now = Date.now();
+    if (!options?.bypassThrottle && now - lastSyncCheckRef.current < 2500) {
+      return;
+    }
+    lastSyncCheckRef.current = now;
+
+    const res = await loadStateFromTurso(Boolean(options?.forceFresh));
+    if (!res.configured || !res.exists || res.notModified || !res.data) return;
+
+    if (Array.isArray(res.data.kpis)) {
+      setKpis(res.data.kpis);
+    }
+    if (res.data.records && typeof res.data.records === 'object') {
+      setRecords(res.data.records);
+      if (options?.updateEntryPeriod) {
         setEntryPeriod(getLatestRecordedPeriod(res.data.records));
       }
-      if (res.data.organization && typeof res.data.organization === 'object') {
-        setOrganization({
-          ...DEFAULT_ORGANIZATION,
-          ...res.data.organization,
-        });
+    }
+    if (res.data.organization && typeof res.data.organization === 'object') {
+      setOrganization({
+        ...DEFAULT_ORGANIZATION,
+        ...res.data.organization,
+      });
+    }
+  };
+
+  // Fresh initial load from Turso + automatic silent refresh when returning to this tab
+  useEffect(() => {
+    void syncFromTursoSilently({
+      forceFresh: true,
+      updateEntryPeriod: true,
+      bypassThrottle: true,
+    });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncFromTursoSilently({ forceFresh: false, updateEntryPeriod: false });
       }
-    })();
+    };
+    const handleFocus = () => {
+      void syncFromTursoSilently({ forceFresh: false, updateEntryPeriod: false });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
     return () => {
-      active = false;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 
@@ -409,6 +442,9 @@ export default function App() {
     setMobileDrawerOpen(false);
     setMobileSearchOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (tab === 'entry' || tab === 'dashboard' || tab === 'reports') {
+      void syncFromTursoSilently({ forceFresh: false, updateEntryPeriod: false });
+    }
   };
 
   const handleOpenKpiReport = (kpiId: string) => {

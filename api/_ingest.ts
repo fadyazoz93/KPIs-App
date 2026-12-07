@@ -373,6 +373,8 @@ export async function handleIngestPush(
     };
   }
 
+  const MAX_CAS_RETRIES = 6;
+  for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
   const stateRes = await getTursoState(true);
   if (stateRes.status !== 200) {
     return { status: stateRes.status, body: stateRes.body };
@@ -611,11 +613,23 @@ export async function handleIngestPush(
     };
   });
 
-  const saveRes = await saveTursoState({
-    kpis: nextKpis,
-    records: nextRecords,
-    organization: currentData.organization,
-  });
+  const saveRes = await saveTursoState(
+    {
+      kpis: nextKpis,
+      records: nextRecords,
+      organization: currentData.organization,
+    },
+    stateRes.snapshot.version
+  );
+
+  if (
+    saveRes.status === 409 &&
+    saveRes.body.conflict === true &&
+    attempt < MAX_CAS_RETRIES - 1
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 40 + attempt * 60));
+    continue;
+  }
 
   if (saveRes.status !== 200) {
     return { status: saveRes.status, body: saveRes.body };
@@ -642,6 +656,15 @@ export async function handleIngestPush(
       applied,
       rejected,
       updatedAt: saveRes.body.updatedAt ?? now,
+    },
+  };
+  }
+
+  return {
+    status: 409,
+    body: {
+      ok: false,
+      error: 'تعذر إتمام الحفظ بسبب تزامن عدة طلبات تصدير في نفس اللحظة. يرجى إعادة المحاولة.',
     },
   };
 }

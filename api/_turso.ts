@@ -171,7 +171,7 @@ export function getTursoStatusSnapshot() {
   };
 }
 
-export async function getTursoState(forceFresh: boolean): Promise<
+export async function getTursoState(_forceFresh = true): Promise<
   | { status: 503; body: Record<string, unknown> }
   | { status: 502; body: Record<string, unknown> }
   | { status: 200; etag: string; snapshot: CachedSnapshot }
@@ -189,31 +189,29 @@ export async function getTursoState(forceFresh: boolean): Promise<
   }
 
   try {
-    if (!memoryCache || forceFresh) {
-      await ensureSchema(client);
-      // Single primary-key lookup = AT MOST 1 row read in Turso for the entire app state!
-      const result = await client.execute({
-        sql: 'SELECT payload, version, updated_at FROM kpi_app_state WHERE id = ? LIMIT 1',
-        args: [STATE_ROW_ID],
-      });
+    await ensureSchema(client);
+    // Single primary-key lookup (1 row read) guarantees consistency across all serverless instances
+    const result = await client.execute({
+      sql: 'SELECT payload, version, updated_at FROM kpi_app_state WHERE id = ? LIMIT 1',
+      args: [STATE_ROW_ID],
+    });
 
-      if (result.rows.length === 0) {
-        memoryCache = {
-          exists: false,
-          data: null,
-          version: 0,
-          updatedAt: null,
-        };
-      } else {
-        const row = result.rows[0];
-        const rawPayload = String(row.payload ?? '');
-        memoryCache = {
-          exists: true,
-          data: JSON.parse(rawPayload) as PersistedAppPayload,
-          version: Number(row.version ?? 1),
-          updatedAt: row.updated_at ? String(row.updated_at) : null,
-        };
-      }
+    if (result.rows.length === 0) {
+      memoryCache = {
+        exists: false,
+        data: null,
+        version: 0,
+        updatedAt: null,
+      };
+    } else {
+      const row = result.rows[0];
+      const rawPayload = String(row.payload ?? '');
+      memoryCache = {
+        exists: true,
+        data: JSON.parse(rawPayload) as PersistedAppPayload,
+        version: Number(row.version ?? 1),
+        updatedAt: row.updated_at ? String(row.updated_at) : null,
+      };
     }
 
     const etag = `"turso-v${memoryCache.version}-${memoryCache.updatedAt || 'empty'}"`;
@@ -234,7 +232,10 @@ export async function getTursoState(forceFresh: boolean): Promise<
   }
 }
 
-export async function saveTursoState(rawBody: unknown): Promise<{
+export async function saveTursoState(
+  rawBody: unknown,
+  expectedVersion?: number
+): Promise<{
   status: number;
   body: Record<string, unknown>;
 }> {
@@ -259,6 +260,46 @@ export async function saveTursoState(rawBody: unknown): Promise<{
     await ensureSchema(client);
     const now = new Date().toISOString();
     const serialized = JSON.stringify(validated.data);
+
+    if (typeof expectedVersion === 'number' && expectedVersion > 0) {
+      // Optimistic concurrency update: prevents parallel /api/ingest calls from clobbering each other
+      const updateRes = await client.execute({
+        sql: `
+          UPDATE kpi_app_state
+          SET payload = ?, version = version + 1, updated_at = ?
+          WHERE id = ? AND version = ?
+        `,
+        args: [serialized, now, STATE_ROW_ID, expectedVersion],
+      });
+
+      if (updateRes.rowsAffected === 0) {
+        return {
+          status: 409,
+          body: {
+            conflict: true,
+            error: 'تم تحديث البيانات من طلب آخر متزامن، جاري إعادة المحاولة تلقائياً.',
+          },
+        };
+      }
+
+      const nextVersion = expectedVersion + 1;
+      memoryCache = {
+        exists: true,
+        data: validated.data,
+        version: nextVersion,
+        updatedAt: now,
+      };
+
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          version: nextVersion,
+          updatedAt: now,
+        },
+      };
+    }
+
     const nextVersion = (memoryCache?.version ?? 0) + 1;
 
     await client.execute({

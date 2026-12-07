@@ -40,7 +40,7 @@ async function startServer() {
     }
 
     res.setHeader('ETag', result.etag);
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
     if (!forceFresh && req.headers['if-none-match'] === result.etag) {
       res.status(304).end();
