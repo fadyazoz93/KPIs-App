@@ -214,12 +214,6 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
     }
   };
 
-  const todayFormatted = new Intl.DateTimeFormat('ar-EG', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).format(new Date());
-
   const handlePrint = () => {
     window.print();
   };
@@ -882,10 +876,6 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                           )}
                         </div>
                       )}
-                      <div>
-                        <span className="text-slate-400">تاريخ الإصدار: </span>
-                        <span className="font-medium text-slate-800">{todayFormatted}</span>
-                      </div>
                       <div className="font-mono text-slate-500">
                         صفحة {pageIdx + 1} من {pages.length}
                       </div>
