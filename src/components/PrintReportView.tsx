@@ -1,16 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowRight,
-  Calendar,
-  CalendarRange,
-  Eye,
-  FileText,
-  Layers,
-  LayoutGrid,
-  Printer,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
+import { Printer } from 'lucide-react';
 import { ARABIC_MONTHS } from '../data/seedData';
 import {
   ChartVisualType,
@@ -112,10 +101,6 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
   const [showDataTable, setShowDataTable] = useState(true);
   const [showSignatures, setShowSignatures] = useState(true);
 
-  // Full Print Preview Mode state
-  const [isPreviewMode, setIsPreviewMode] = useState(false);
-  const [previewZoom, setPreviewZoom] = useState<number>(100);
-
   useEffect(() => {
     setReportTitle(organization.reportTitleDefault || 'تقارير متابعة مؤشرات الأداء');
   }, [organization.reportTitleDefault]);
@@ -192,28 +177,6 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
     );
   };
 
-  // Quick 1-click preset selectors matching the 4 user workflows
-  const applyQuickReportPreset = (
-    preset: 'single_month_all' | 'single_kpi' | 'multi_single_month' | 'multi_date_range'
-  ) => {
-    if (preset === 'single_month_all') {
-      setTimeScope('single_month');
-      setKpiScope('multiple_kpis');
-      setSelectedIds(kpis.map((k) => k.id));
-    } else if (preset === 'single_kpi') {
-      setKpiScope('single_kpi');
-      if (!singleKpiId && kpis[0]) setSingleKpiId(kpis[0].id);
-    } else if (preset === 'multi_single_month') {
-      setTimeScope('single_month');
-      setKpiScope('multiple_kpis');
-      if (selectedIds.length < 2) setSelectedIds(kpis.slice(0, 4).map((k) => k.id));
-    } else if (preset === 'multi_date_range') {
-      setTimeScope('date_range');
-      setKpiScope('multiple_kpis');
-      if (selectedIds.length < 2) setSelectedIds(kpis.slice(0, 4).map((k) => k.id));
-    }
-  };
-
   const handlePrint = () => {
     window.print();
   };
@@ -225,12 +188,14 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
   ) => {
     const { year, month } = parsePeriodKey(value);
     return (
-      <div className="flex items-center gap-1.5">
-        <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">{label}:</span>
+      <div className="flex items-center gap-1.5 w-full sm:w-auto">
+        <span className="text-xs font-semibold text-slate-600 whitespace-nowrap min-w-[30px] sm:min-w-0">
+          {label}:
+        </span>
         <select
           value={month}
           onChange={(e) => onChange(formatPeriodKey(year, Number(e.target.value)))}
-          className="min-h-[38px] bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:outline-none focus:border-[#0D9488]"
+          className="flex-1 sm:flex-initial min-h-[42px] sm:min-h-[38px] bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-sm sm:text-xs font-medium text-slate-900 focus:outline-none focus:border-[#0D9488]"
         >
           {ARABIC_MONTHS.map((m) => (
             <option key={m.value} value={m.value}>
@@ -241,7 +206,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
         <select
           value={year}
           onChange={(e) => onChange(formatPeriodKey(Number(e.target.value), month))}
-          className="min-h-[38px] bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-num font-semibold text-slate-900 focus:outline-none focus:border-[#0D9488]"
+          className="w-24 sm:w-auto min-h-[42px] sm:min-h-[38px] bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-sm sm:text-xs font-num font-semibold text-slate-900 focus:outline-none focus:border-[#0D9488]"
         >
           {years.map((y) => (
             <option key={y} value={y}>
@@ -266,238 +231,41 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
       {/* Dynamic @page orientation for crisp A4 printing */}
       <style>{`@media print { @page { size: A4 ${orientation}; margin: 10mm; } }`}</style>
 
-      {/* Focused Print Preview Bar (when user activates Full Preview before printing) */}
-      {isPreviewMode ? (
-        <div className="no-print clinical-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sticky top-16 lg:top-[72px] z-20 border-[#0D9488]/30 shadow-md">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setIsPreviewMode(false);
-                setPreviewZoom(100);
-              }}
-              className="touch-target inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
-            >
-              <ArrowRight className="w-4 h-4" />
-              <span>تعديل إعدادات التقرير</span>
-            </button>
-
-            <div className="min-w-0">
-              <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                معاينة قبل الطباعة — {periodHeaderText}
-              </div>
-              <div className="text-[11px] text-slate-500 font-num">
-                {selectedKpis.length} مؤشر · {pages.length} صفحة ({orientation === 'portrait' ? 'عمودي' : 'أفقي'})
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between sm:justify-end gap-2">
-            {/* Zoom Controls */}
-            <div className="hidden sm:flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
-              <button
-                type="button"
-                onClick={() => setPreviewZoom((z) => Math.max(70, z - 15))}
-                aria-label="تصغير المعاينة"
-                className="p-1.5 text-slate-600 hover:text-slate-900 rounded-lg"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <span className="font-num text-xs font-semibold text-slate-700 px-1.5 min-w-[44px] text-center">
-                {previewZoom}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setPreviewZoom((z) => Math.min(115, z + 15))}
-                aria-label="تكبير المعاينة"
-                className="p-1.5 text-slate-600 hover:text-slate-900 rounded-lg"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={handlePrint}
-              disabled={selectedKpis.length === 0}
-              className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#0D9488] text-white text-sm font-semibold rounded-xl hover:bg-[#0F766E] disabled:opacity-50 transition-colors whitespace-nowrap shadow-xs"
-            >
-              <Printer className="w-4 h-4" />
-              <span>طباعة الآن / حفظ PDF</span>
-            </button>
-          </div>
-        </div>
-      ) : (
-        /* Screen-only Configuration Studio */
-        <div className="no-print space-y-4">
+      {/* Compact Print Settings Panel (Screen only) */}
+      <div className="no-print clinical-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
           {!embedded ? (
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-1">
-              <div>
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                  إعداد ومعاينة التقارير للطباعة
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                  اختر طباعة شهر واحد أو مؤشر واحد أو عدة مؤشرات خلال شهر أو فترة زمنية، ثم عاين التقرير قبل الطباعة
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsPreviewMode(true);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  disabled={selectedKpis.length === 0}
-                  className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-sky-50 text-[#0284C7] border border-sky-200 text-xs sm:text-sm font-semibold rounded-xl hover:bg-sky-100 disabled:opacity-50 transition-colors whitespace-nowrap"
-                >
-                  <Eye className="w-4 h-4" />
-                  <span>معاينة قبل الطباعة</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  disabled={selectedKpis.length === 0}
-                  className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#0D9488] text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 shadow-2xs"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>طباعة ({pages.length} صفحة)</span>
-                </button>
-              </div>
-            </div>
+            <h1 className="text-lg font-bold text-slate-900 tracking-tight">
+              إعداد وطباعة التقرير
+            </h1>
           ) : (
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 px-1">
-              <p className="text-xs sm:text-sm text-slate-600">
-                اختر طباعة شهر واحد أو مؤشر واحد أو عدة مؤشرات، ثم اضغط <strong className="text-slate-900">معاينة قبل الطباعة</strong> أو <strong className="text-slate-900">طباعة</strong>
-              </p>
-
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsPreviewMode(true);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  disabled={selectedKpis.length === 0}
-                  className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 bg-sky-50 text-[#0284C7] border border-sky-200 text-xs font-semibold rounded-xl hover:bg-sky-100 disabled:opacity-50 transition-colors whitespace-nowrap"
-                >
-                  <Eye className="w-4 h-4" />
-                  <span>معاينة كاملة قبل الطباعة</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  disabled={selectedKpis.length === 0}
-                  className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#0D9488] text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 shadow-2xs"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>طباعة ({pages.length} صفحة)</span>
-                </button>
-              </div>
+            <div className="text-xs font-semibold text-slate-600">
+              اضبط الفترة والمؤشرات المطلوبة ثم اضغط طباعة (تظهر المعاينة الحية مباشرة أدناه)
             </div>
           )}
 
-          {/* 4 Quick Report Scope Presets */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => applyQuickReportPreset('single_month_all')}
-              className={`clinical-card p-3.5 text-right transition-all flex items-start gap-2.5 ${
-                timeScope === 'single_month' &&
-                kpiScope === 'multiple_kpis' &&
-                selectedIds.length === kpis.length
-                  ? 'border-[#0D9488] bg-teal-50/50 ring-1 ring-[#0D9488]/30'
-                  : 'hover:border-slate-300'
-              }`}
-            >
-              <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-teal-50 text-[#0D9488] shrink-0">
-                <Calendar className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-900">تقرير شهر واحد</div>
-                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  جميع المؤشرات في جدول ورسم واحد
-                </div>
-              </div>
-            </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            disabled={selectedKpis.length === 0}
+            className="touch-target w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:py-2 bg-[#0D9488] text-white text-sm font-semibold rounded-xl hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 shadow-2xs"
+          >
+            <Printer className="w-4 h-4" />
+            <span>طباعة التقرير / PDF</span>
+          </button>
+        </div>
 
-            <button
-              type="button"
-              onClick={() => applyQuickReportPreset('single_kpi')}
-              className={`clinical-card p-3.5 text-right transition-all flex items-start gap-2.5 ${
-                kpiScope === 'single_kpi'
-                  ? 'border-[#0D9488] bg-teal-50/50 ring-1 ring-[#0D9488]/30'
-                  : 'hover:border-slate-300'
-              }`}
-            >
-              <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-sky-50 text-[#0284C7] shrink-0">
-                <FileText className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-900">تقرير مؤشر واحد</div>
-                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  تقرير تفصيلي لمؤشر محدد
-                </div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => applyQuickReportPreset('multi_single_month')}
-              className={`clinical-card p-3.5 text-right transition-all flex items-start gap-2.5 ${
-                timeScope === 'single_month' &&
-                kpiScope === 'multiple_kpis' &&
-                selectedIds.length !== kpis.length
-                  ? 'border-[#0D9488] bg-teal-50/50 ring-1 ring-[#0D9488]/30'
-                  : 'hover:border-slate-300'
-              }`}
-            >
-              <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-amber-50 text-[#F59E0B] shrink-0">
-                <Layers className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-900">عدة مؤشرات — شهر</div>
-                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  جدول واحد ورسم واحد في صفحة واحدة
-                </div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => applyQuickReportPreset('multi_date_range')}
-              className={`clinical-card p-3.5 text-right transition-all flex items-start gap-2.5 ${
-                timeScope === 'date_range' && kpiScope === 'multiple_kpis'
-                  ? 'border-[#0D9488] bg-teal-50/50 ring-1 ring-[#0D9488]/30'
-                  : 'hover:border-slate-300'
-              }`}
-            >
-              <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-emerald-50 text-[#10B981] shrink-0">
-                <CalendarRange className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-900">عدة مؤشرات — فترة</div>
-                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  جدول موحد ورسم موحد في صفحة واحدة
-                </div>
-              </div>
-            </button>
-          </div>
-
-          <div className="clinical-card p-4 sm:p-5 space-y-5">
-            {/* Row 1: Time Scope & KPI Scope Toggles */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-4 border-b border-slate-100">
-              {/* Time Scope */}
-              <div className="lg:col-span-6 space-y-2.5">
-                <div className="text-xs font-bold text-slate-700">1. نطاق الفترة الزمنية:</div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
+        {/* Row 1: Time Scope & KPI Scope Toggles */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-4 border-b border-slate-100">
+          {/* Time Scope */}
+          <div className="lg:col-span-6 space-y-2.5">
+            <div className="text-xs font-bold text-slate-700">الفترة الزمنية:</div>
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
+                  <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => setTimeScope('single_month')}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         timeScope === 'single_month'
                           ? 'bg-white text-slate-900 shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -508,7 +276,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setTimeScope('date_range')}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         timeScope === 'date_range'
                           ? 'bg-white text-slate-900 shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -521,7 +289,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                   {timeScope === 'single_month' ? (
                     renderPeriodSelect(singlePeriod, setSinglePeriod, 'الشهر')
                   ) : (
-                    <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
                       {renderPeriodSelect(startPeriod, setStartPeriod, 'من')}
                       {renderPeriodSelect(endPeriod, setEndPeriod, 'إلى')}
                     </div>
@@ -531,13 +299,13 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
 
               {/* KPI Scope */}
               <div className="lg:col-span-6 space-y-2.5">
-                <div className="text-xs font-bold text-slate-700">2. نطاق المؤشرات:</div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
+                <div className="text-xs font-bold text-slate-700">المؤشرات:</div>
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
+                  <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => setKpiScope('single_kpi')}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         kpiScope === 'single_kpi'
                           ? 'bg-white text-slate-900 shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -548,7 +316,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setKpiScope('multiple_kpis')}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         kpiScope === 'multiple_kpis'
                           ? 'bg-white text-slate-900 shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -562,7 +330,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                     <select
                       value={singleKpiId}
                       onChange={(e) => setSingleKpiId(e.target.value)}
-                      className="flex-1 min-w-[200px] min-h-[38px] bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#0D9488]"
+                      className="w-full sm:flex-1 sm:min-w-[200px] min-h-[42px] sm:min-h-[38px] bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-sm sm:text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#0D9488]"
                     >
                       {kpis.map((k) => (
                         <option key={k.id} value={k.id}>
@@ -575,76 +343,51 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
               </div>
             </div>
 
-            {/* Row 2: Unified Single-Page Info, Orientation & Chart Type */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-4 border-b border-slate-100">
-              {kpiScope === 'multiple_kpis' && (
-                <div className="lg:col-span-6 space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                    <LayoutGrid className="w-3.5 h-3.5 text-[#0D9488] animate-icon-float" />
-                    <span>تخطيط التقرير المتعدد:</span>
-                  </div>
-                  <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-teal-50/70 border border-teal-200/80 text-xs font-semibold text-teal-900">
-                    <span>
-                      {selectedKpis.length > 1
-                        ? `صفحة واحدة موحدة: دمج ${selectedKpis.length} مؤشرات في جدول واحد ورسم بياني واحد`
-                        : 'عند اختيار أكثر من مؤشر يتم وضعهم تلقائياً في جدول واحد ورسم بياني واحد في صفحة واحدة'}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              <div
-                className={`${
-                  kpiScope === 'multiple_kpis' ? 'lg:col-span-3' : 'lg:col-span-6'
-                } space-y-2`}
-              >
+            {/* Row 2: Orientation, Chart Type & Title */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 sm:gap-4 items-end">
+              <div className="lg:col-span-3 space-y-1.5">
                 <div className="text-xs font-semibold text-slate-700">اتجاه الصفحة:</div>
                 <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
                   <button
                     type="button"
                     onClick={() => setOrientation('portrait')}
-                    className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                    className={`flex-1 min-h-[38px] sm:min-h-0 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                       orientation === 'portrait'
                         ? 'bg-white text-slate-900 shadow-2xs'
                         : 'text-slate-600'
                     }`}
                   >
-                    عمودي (Portrait)
+                    عمودي
                   </button>
                   <button
                     type="button"
                     onClick={() => setOrientation('landscape')}
-                    className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                    className={`flex-1 min-h-[38px] sm:min-h-0 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                       orientation === 'landscape'
                         ? 'bg-white text-slate-900 shadow-2xs'
                         : 'text-slate-600'
                     }`}
                   >
-                    أفقي (Landscape)
+                    أفقي
                   </button>
                 </div>
               </div>
 
               {timeScope === 'date_range' && (
-                <div
-                  className={`${
-                    kpiScope === 'multiple_kpis' ? 'lg:col-span-3' : 'lg:col-span-6'
-                  } space-y-2`}
-                >
+                <div className="lg:col-span-3 space-y-1.5">
                   <div className="text-xs font-semibold text-slate-700">نوع الرسم البياني:</div>
                   <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl">
                     {(
                       [
                         ['line', 'خطي'],
                         ['bar', 'أعمدة'],
-                        ['area', 'مساحي'],
                       ] as [ChartVisualType, string][]
                     ).map(([type, label]) => (
                       <button
                         key={type}
                         type="button"
                         onClick={() => setChartType(type)}
-                        className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                        className={`flex-1 min-h-[38px] sm:min-h-0 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                           chartType === type
                             ? 'bg-white text-slate-900 shadow-2xs'
                             : 'text-slate-600'
@@ -656,51 +399,49 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                   </div>
                 </div>
               )}
-            </div>
 
-            {/* Row 3: Report Title & Display Checkboxes */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-              <div className="lg:col-span-5">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <div className={`sm:col-span-2 ${timeScope === 'date_range' ? 'lg:col-span-6' : 'lg:col-span-9'}`}>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   عنوان التقرير المطبوع
                 </label>
                 <input
                   type="text"
                   value={reportTitle}
                   onChange={(e) => setReportTitle(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488]"
+                  className="w-full px-3.5 py-2.5 sm:py-2 text-base sm:text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488]"
                 />
               </div>
+            </div>
 
-              <div className="lg:col-span-7 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-700 pb-1">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showDefinition}
-                    onChange={(e) => setShowDefinition(e.target.checked)}
-                    className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
-                  />
-                  <span>تعريف المؤشر</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showDataTable}
-                    onChange={(e) => setShowDataTable(e.target.checked)}
-                    className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
-                  />
-                  <span>جدول القيم</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showSignatures}
-                    onChange={(e) => setShowSignatures(e.target.checked)}
-                    className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
-                  />
-                  <span>خانات التوقيعات</span>
-                </label>
-              </div>
+            {/* Display Checkboxes */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-700">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showDefinition}
+                  onChange={(e) => setShowDefinition(e.target.checked)}
+                  className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
+                />
+                <span>تعريف المؤشر</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showDataTable}
+                  onChange={(e) => setShowDataTable(e.target.checked)}
+                  className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
+                />
+                <span>جدول القيم</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showSignatures}
+                  onChange={(e) => setShowSignatures(e.target.checked)}
+                  className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
+                />
+                <span>خانات التوقيعات</span>
+              </label>
             </div>
 
             {/* Row 4: Multi-KPI Checklist (shown when multiple_kpis is active) */}
@@ -755,55 +496,30 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Live Preview Header Indicator (Screen only, when not in full preview mode) */}
-      {!isPreviewMode && pages.length > 0 && (
-        <div className="no-print flex items-center justify-between px-1">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-            <Eye className="w-4 h-4 text-[#0284C7]" />
-            <span>
-              معاينة حية للتقرير ({pages.length} {pages.length === 1 ? 'صفحة' : 'صفحات'} A4)
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setIsPreviewMode(true);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            className="text-xs font-semibold text-[#0284C7] hover:underline"
-          >
-            فتح المعاينة الكاملة قبل الطباعة
-          </button>
-        </div>
-      )}
+      </div>
 
       {/* Live Paginated A4 Print Preview Workspace */}
-      <div className="print-workspace space-y-6 overflow-x-auto print:overflow-visible pb-2">
-        {pages.length === 0 ? (
-          <div className="no-print bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center text-sm text-slate-500">
-            اختر مؤشراً واحداً على الأقل من القائمة أعلاه لمعاينة صفحات التقرير القابل للطباعة.
+      <div className="space-y-2 print:space-y-0">
+        {pages.length > 0 && (
+          <div className="no-print md:hidden text-[11px] text-slate-500 text-center">
+            اسحب أفقياً لمعاينة ورقة الطباعة A4 بالحجم الكامل
           </div>
-        ) : (
-          <div
-            className="space-y-6 origin-top transition-transform duration-200 print:space-y-0"
-            style={
-              isPreviewMode && previewZoom !== 100
-                ? { transform: `scale(${previewZoom / 100})` }
-                : undefined
-            }
-          >
-            {pages.map((pageKpis, pageIdx) => (
-              <section
-                key={pageIdx}
-                className={`print-sheet mx-auto bg-white border border-slate-200 shadow-xs rounded-xl p-6 sm:p-8 flex flex-col justify-between ${sheetMaxWidthClass}`}
-                style={{
-                  minHeight: orientation === 'landscape' ? '680px' : '1020px',
-                }}
-              >
+        )}
+        <div className="print-workspace space-y-6 overflow-x-auto print:overflow-visible pb-2">
+          {pages.length === 0 ? (
+            <div className="no-print bg-white border border-dashed border-slate-300 rounded-2xl p-8 sm:p-12 text-center text-sm text-slate-500">
+              اختر مؤشراً واحداً على الأقل من القائمة أعلاه لمعاينة التقرير القابل للطباعة.
+            </div>
+          ) : (
+            <div className="space-y-6 print:space-y-0">
+              {pages.map((pageKpis, pageIdx) => (
+                <section
+                  key={pageIdx}
+                  className={`print-sheet mx-auto bg-white border border-slate-200 shadow-xs rounded-xl p-6 sm:p-8 flex flex-col justify-between min-w-[680px] md:min-w-0 print:min-w-0 ${sheetMaxWidthClass}`}
+                  style={{
+                    minHeight: orientation === 'landscape' ? '680px' : '1020px',
+                  }}
+                >
                 <div className="space-y-4 print:space-y-3">
                   {/* Official Print Sheet Header (Right Logo | Centered Hospital & Unit | Left Logo) */}
                   <header className="pb-4 border-b-2 border-slate-900 space-y-2.5">
@@ -1019,7 +735,15 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                             periods={periods}
                             records={records}
                             chartType={chartType}
-                            height={orientation === 'landscape' ? 225 : 245}
+                            height={
+                              orientation === 'landscape'
+                                ? periods.length > 6
+                                  ? 195
+                                  : 225
+                                : periods.length > 6
+                                  ? 215
+                                  : 245
+                            }
                           />
                         </div>
 
@@ -1035,6 +759,138 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                             periodOverallValues.length > 0
                               ? Math.max(...periodOverallValues)
                               : null;
+                          const kpiStatsList = pageKpis.map((kpi) => ({
+                            kpi,
+                            stats: computeKpiStats(kpi, periods, records),
+                          }));
+
+                          if (periods.length > 1) {
+                            return (
+                              <div className="overflow-hidden border border-slate-200 rounded-lg">
+                                <table className="w-full text-[10.5px] text-right border-collapse">
+                                  <thead>
+                                    <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                                      <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap border-l border-slate-200">
+                                        الشهر
+                                      </th>
+                                      {pageKpis.map((kpi) => (
+                                        <th
+                                          key={kpi.id}
+                                          className="py-1.5 px-1.5 font-semibold text-center align-bottom border-l border-slate-200"
+                                        >
+                                          <div className="font-mono text-[9.5px] font-bold text-teal-900">
+                                            {kpi.policyCode}
+                                          </div>
+                                          <div className="text-[10px] font-semibold text-slate-800 leading-tight mt-0.5">
+                                            {kpi.name}
+                                          </div>
+                                        </th>
+                                      ))}
+                                      <th className="py-1.5 px-1.5 font-bold text-center bg-teal-50/80 text-teal-950 whitespace-nowrap">
+                                        متوسط الأداء العام
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-200">
+                                    {periods.map((p) => {
+                                      const pAvg = computePeriodOverallAverage(
+                                        pageKpis,
+                                        p,
+                                        records
+                                      );
+                                      return (
+                                        <tr key={p}>
+                                          <td className="py-1.5 px-2 font-semibold text-slate-900 whitespace-nowrap border-l border-slate-200">
+                                            {formatPeriodLabel(p, true)}
+                                          </td>
+                                          {pageKpis.map((kpi) => {
+                                            const val = records[p]?.[kpi.id]?.value;
+                                            return (
+                                              <td
+                                                key={kpi.id}
+                                                className={`py-1.5 px-1.5 text-center font-mono tabular-nums border-l border-slate-200 whitespace-nowrap ${
+                                                  val !== undefined
+                                                    ? 'text-slate-800'
+                                                    : 'text-slate-300'
+                                                }`}
+                                              >
+                                                {val !== undefined
+                                                  ? `${formatNumber(val, 1)}${kpi.unit}`
+                                                  : '—'}
+                                              </td>
+                                            );
+                                          })}
+                                          <td className="py-1.5 px-1.5 text-center font-mono font-bold tabular-nums text-teal-900 bg-teal-50/35 whitespace-nowrap">
+                                            {pAvg !== null ? `${formatNumber(pAvg, 1)}%` : '—'}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                    <tr className="bg-rose-50/35 border-t-2 border-slate-300 text-rose-900">
+                                      <td className="py-1.5 px-2 font-bold whitespace-nowrap border-l border-slate-200">
+                                        أدنى نسبة
+                                      </td>
+                                      {kpiStatsList.map(({ kpi, stats }) => (
+                                        <td
+                                          key={kpi.id}
+                                          className="py-1.5 px-1.5 text-center font-mono font-semibold tabular-nums text-rose-800 border-l border-slate-200 whitespace-nowrap"
+                                        >
+                                          {stats.min !== null
+                                            ? `${formatNumber(stats.min, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                      ))}
+                                      <td className="py-1.5 px-1.5 text-center font-mono font-bold tabular-nums bg-rose-100/50 text-rose-900 whitespace-nowrap">
+                                        {overallMin !== null
+                                          ? `${formatNumber(overallMin, 1)}%`
+                                          : '—'}
+                                      </td>
+                                    </tr>
+                                    <tr className="bg-emerald-50/35 text-emerald-900">
+                                      <td className="py-1.5 px-2 font-bold whitespace-nowrap border-l border-slate-200">
+                                        أعلى نسبة
+                                      </td>
+                                      {kpiStatsList.map(({ kpi, stats }) => (
+                                        <td
+                                          key={kpi.id}
+                                          className="py-1.5 px-1.5 text-center font-mono font-semibold tabular-nums text-emerald-800 border-l border-slate-200 whitespace-nowrap"
+                                        >
+                                          {stats.max !== null
+                                            ? `${formatNumber(stats.max, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                      ))}
+                                      <td className="py-1.5 px-1.5 text-center font-mono font-bold tabular-nums bg-emerald-100/50 text-emerald-900 whitespace-nowrap">
+                                        {overallMax !== null
+                                          ? `${formatNumber(overallMax, 1)}%`
+                                          : '—'}
+                                      </td>
+                                    </tr>
+                                    <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
+                                      <td className="py-2 px-2 font-bold whitespace-nowrap border-l border-slate-200">
+                                        المتوسط
+                                      </td>
+                                      {kpiStatsList.map(({ kpi, stats }) => (
+                                        <td
+                                          key={kpi.id}
+                                          className="py-2 px-1.5 text-center font-mono font-bold tabular-nums text-slate-900 border-l border-slate-200 whitespace-nowrap"
+                                        >
+                                          {stats.average !== null
+                                            ? `${formatNumber(stats.average, 1)}${kpi.unit}`
+                                            : '—'}
+                                        </td>
+                                      ))}
+                                      <td className="py-2 px-1.5 text-center font-mono font-bold tabular-nums bg-teal-100/70 text-teal-950 whitespace-nowrap">
+                                        {overallPerformanceAvg !== null
+                                          ? `${formatNumber(overallPerformanceAvg, 1)}%`
+                                          : '—'}
+                                      </td>
+                                    </tr>
+                                  </tbody>
+                                </table>
+                              </div>
+                            );
+                          }
 
                           return (
                             <div className="overflow-hidden border border-slate-200 rounded-lg">
@@ -1059,47 +915,44 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-200">
-                                  {pageKpis.map((kpi) => {
-                                    const stats = computeKpiStats(kpi, periods, records);
-                                    return (
-                                      <tr key={kpi.id}>
-                                        <td className="py-1.5 px-2">
-                                          <span className="font-mono font-semibold text-teal-900 ml-1">
-                                            {kpi.policyCode}
-                                          </span>
-                                          <span className="font-medium text-slate-900">
-                                            {kpi.name}
-                                          </span>
-                                        </td>
-                                        {periods.map((p) => {
-                                          const val = records[p]?.[kpi.id]?.value;
-                                          return (
-                                            <td
-                                              key={p}
-                                              className="py-1.5 px-1 text-center font-mono tabular-nums text-slate-800"
-                                            >
-                                              {val !== undefined ? formatNumber(val, 1) : '—'}
-                                            </td>
-                                          );
-                                        })}
-                                        <td className="py-1.5 px-1.5 text-center font-mono font-semibold tabular-nums text-rose-800 bg-rose-50/25 whitespace-nowrap">
-                                          {stats.min !== null
-                                            ? `${formatNumber(stats.min, 1)}${kpi.unit}`
-                                            : '—'}
-                                        </td>
-                                        <td className="py-1.5 px-1.5 text-center font-mono font-semibold tabular-nums text-emerald-800 bg-emerald-50/25 whitespace-nowrap">
-                                          {stats.max !== null
-                                            ? `${formatNumber(stats.max, 1)}${kpi.unit}`
-                                            : '—'}
-                                        </td>
-                                        <td className="py-1.5 px-1.5 text-center font-mono font-bold tabular-nums bg-slate-50 whitespace-nowrap">
-                                          {stats.average !== null
-                                            ? `${formatNumber(stats.average, 1)}${kpi.unit}`
-                                            : '—'}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
+                                  {kpiStatsList.map(({ kpi, stats }) => (
+                                    <tr key={kpi.id}>
+                                      <td className="py-1.5 px-2">
+                                        <span className="font-mono font-semibold text-teal-900 ml-1">
+                                          {kpi.policyCode}
+                                        </span>
+                                        <span className="font-medium text-slate-900">
+                                          {kpi.name}
+                                        </span>
+                                      </td>
+                                      {periods.map((p) => {
+                                        const val = records[p]?.[kpi.id]?.value;
+                                        return (
+                                          <td
+                                            key={p}
+                                            className="py-1.5 px-1 text-center font-mono tabular-nums text-slate-800"
+                                          >
+                                            {val !== undefined ? formatNumber(val, 1) : '—'}
+                                          </td>
+                                        );
+                                      })}
+                                      <td className="py-1.5 px-1.5 text-center font-mono font-semibold tabular-nums text-rose-800 bg-rose-50/25 whitespace-nowrap">
+                                        {stats.min !== null
+                                          ? `${formatNumber(stats.min, 1)}${kpi.unit}`
+                                          : '—'}
+                                      </td>
+                                      <td className="py-1.5 px-1.5 text-center font-mono font-semibold tabular-nums text-emerald-800 bg-emerald-50/25 whitespace-nowrap">
+                                        {stats.max !== null
+                                          ? `${formatNumber(stats.max, 1)}${kpi.unit}`
+                                          : '—'}
+                                      </td>
+                                      <td className="py-1.5 px-1.5 text-center font-mono font-bold tabular-nums bg-slate-50 whitespace-nowrap">
+                                        {stats.average !== null
+                                          ? `${formatNumber(stats.average, 1)}${kpi.unit}`
+                                          : '—'}
+                                      </td>
+                                    </tr>
+                                  ))}
                                   <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
                                     <td className="py-2 px-2 font-bold">
                                       متوسط الأداء العام للمؤشرات
@@ -1311,75 +1164,155 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
                                   chartType={chartType}
                                   showTargetLine={false}
                                   showValueLabels={true}
-                                  height={orientation === 'landscape' ? 230 : 260}
+                                  height={
+                                    orientation === 'landscape'
+                                      ? periods.length > 6
+                                        ? 195
+                                        : 230
+                                      : periods.length > 6
+                                        ? 220
+                                        : 260
+                                  }
                                   compact={false}
                                   accentColor={color}
                                 />
 
                                 {/* Compact Monthly Values Table */}
-                                {showDataTable && (
-                                  <div className="overflow-hidden border border-slate-200 rounded-md">
-                                    <table className="w-full text-center border-collapse">
-                                      <thead>
-                                        <tr className="bg-slate-100 text-[10px] text-slate-600 border-b border-slate-200">
-                                          {periods.map((p) => (
-                                            <th
-                                              key={p}
-                                              className="py-1 px-1 font-medium border-l border-slate-200"
-                                            >
-                                              {formatPeriodLabel(p, true)}
+                                {showDataTable &&
+                                  (periods.length > 1 ? (
+                                    <div className="overflow-hidden border border-slate-200 rounded-md">
+                                      <table className="w-full text-[10.5px] border-collapse">
+                                        <thead>
+                                          <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                                            <th className="py-1.5 px-2.5 font-semibold text-right border-l border-slate-200 whitespace-nowrap w-40">
+                                              الشهر
                                             </th>
-                                          ))}
-                                          <th className="py-1 px-1.5 font-semibold border-l border-slate-200 bg-rose-50/70 text-rose-900 whitespace-nowrap">
-                                            أدنى نسبة
-                                          </th>
-                                          <th className="py-1 px-1.5 font-semibold border-l border-slate-200 bg-emerald-50/70 text-emerald-900 whitespace-nowrap">
-                                            أعلى نسبة
-                                          </th>
-                                          <th className="py-1 px-1.5 font-semibold bg-slate-200/70 text-slate-800 whitespace-nowrap">
-                                            المتوسط
-                                          </th>
-                                        </tr>
-                                      </thead>
-                                      <tbody>
-                                        <tr className="text-[10.5px] font-mono font-semibold tabular-nums">
+                                            <th className="py-1.5 px-2.5 font-semibold text-center">
+                                              <span className="font-mono font-bold text-teal-900 ml-1.5">
+                                                {kpi.policyCode}
+                                              </span>
+                                              <span className="text-slate-900">{kpi.name}</span>
+                                            </th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-200">
                                           {periods.map((p) => {
                                             const val = records[p]?.[kpi.id]?.value;
                                             return (
-                                              <td
-                                                key={p}
-                                                className={`py-1.5 px-1 border-l border-slate-200 ${
-                                                  val !== undefined
-                                                    ? 'text-slate-800'
-                                                    : 'text-slate-300'
-                                                }`}
-                                              >
-                                                {val !== undefined
-                                                  ? `${formatNumber(val, 1)}${kpi.unit}`
-                                                  : '—'}
-                                              </td>
+                                              <tr key={p}>
+                                                <td className="py-1 px-2.5 text-right font-medium text-slate-800 border-l border-slate-200 whitespace-nowrap">
+                                                  {formatPeriodLabel(p, true)}
+                                                </td>
+                                                <td
+                                                  className={`py-1 px-2.5 text-center font-mono font-semibold tabular-nums whitespace-nowrap ${
+                                                    val !== undefined
+                                                      ? 'text-slate-800'
+                                                      : 'text-slate-300'
+                                                  }`}
+                                                >
+                                                  {val !== undefined
+                                                    ? `${formatNumber(val, 1)}${kpi.unit}`
+                                                    : '—'}
+                                                </td>
+                                              </tr>
                                             );
                                           })}
-                                          <td className="py-1.5 px-1.5 border-l border-slate-200 text-rose-800 bg-rose-50/25 whitespace-nowrap">
-                                            {stats.min !== null
-                                              ? `${formatNumber(stats.min, 1)}${kpi.unit}`
-                                              : '—'}
-                                          </td>
-                                          <td className="py-1.5 px-1.5 border-l border-slate-200 text-emerald-800 bg-emerald-50/25 whitespace-nowrap">
-                                            {stats.max !== null
-                                              ? `${formatNumber(stats.max, 1)}${kpi.unit}`
-                                              : '—'}
-                                          </td>
-                                          <td className="py-1.5 px-1.5 font-bold text-slate-900 bg-slate-50 whitespace-nowrap">
-                                            {stats.average !== null
-                                              ? `${formatNumber(stats.average, 1)}${kpi.unit}`
-                                              : '—'}
-                                          </td>
-                                        </tr>
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                )}
+                                          <tr className="bg-rose-50/35 border-t-2 border-slate-300 text-rose-900">
+                                            <td className="py-1 px-2.5 text-right font-bold border-l border-slate-200 whitespace-nowrap">
+                                              أدنى نسبة
+                                            </td>
+                                            <td className="py-1 px-2.5 text-center font-mono font-bold tabular-nums text-rose-800 whitespace-nowrap">
+                                              {stats.min !== null
+                                                ? `${formatNumber(stats.min, 1)}${kpi.unit}`
+                                                : '—'}
+                                            </td>
+                                          </tr>
+                                          <tr className="bg-emerald-50/35 text-emerald-900">
+                                            <td className="py-1 px-2.5 text-right font-bold border-l border-slate-200 whitespace-nowrap">
+                                              أعلى نسبة
+                                            </td>
+                                            <td className="py-1 px-2.5 text-center font-mono font-bold tabular-nums text-emerald-800 whitespace-nowrap">
+                                              {stats.max !== null
+                                                ? `${formatNumber(stats.max, 1)}${kpi.unit}`
+                                                : '—'}
+                                            </td>
+                                          </tr>
+                                          <tr className="bg-teal-50/80 border-t-2 border-teal-200 text-teal-950">
+                                            <td className="py-1.5 px-2.5 text-right font-bold border-l border-slate-200 whitespace-nowrap">
+                                              المتوسط
+                                            </td>
+                                            <td className="py-1.5 px-2.5 text-center font-mono font-bold tabular-nums text-teal-950 whitespace-nowrap">
+                                              {stats.average !== null
+                                                ? `${formatNumber(stats.average, 1)}${kpi.unit}`
+                                                : '—'}
+                                            </td>
+                                          </tr>
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  ) : (
+                                    <div className="overflow-hidden border border-slate-200 rounded-md">
+                                      <table className="w-full text-center border-collapse">
+                                        <thead>
+                                          <tr className="bg-slate-100 text-[10px] text-slate-600 border-b border-slate-200">
+                                            {periods.map((p) => (
+                                              <th
+                                                key={p}
+                                                className="py-1 px-1 font-medium border-l border-slate-200"
+                                              >
+                                                {formatPeriodLabel(p, true)}
+                                              </th>
+                                            ))}
+                                            <th className="py-1 px-1.5 font-semibold border-l border-slate-200 bg-rose-50/70 text-rose-900 whitespace-nowrap">
+                                              أدنى نسبة
+                                            </th>
+                                            <th className="py-1 px-1.5 font-semibold border-l border-slate-200 bg-emerald-50/70 text-emerald-900 whitespace-nowrap">
+                                              أعلى نسبة
+                                            </th>
+                                            <th className="py-1 px-1.5 font-semibold bg-slate-200/70 text-slate-800 whitespace-nowrap">
+                                              المتوسط
+                                            </th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          <tr className="text-[10.5px] font-mono font-semibold tabular-nums">
+                                            {periods.map((p) => {
+                                              const val = records[p]?.[kpi.id]?.value;
+                                              return (
+                                                <td
+                                                  key={p}
+                                                  className={`py-1.5 px-1 border-l border-slate-200 ${
+                                                    val !== undefined
+                                                      ? 'text-slate-800'
+                                                      : 'text-slate-300'
+                                                  }`}
+                                                >
+                                                  {val !== undefined
+                                                    ? `${formatNumber(val, 1)}${kpi.unit}`
+                                                    : '—'}
+                                                </td>
+                                              );
+                                            })}
+                                            <td className="py-1.5 px-1.5 border-l border-slate-200 text-rose-800 bg-rose-50/25 whitespace-nowrap">
+                                              {stats.min !== null
+                                                ? `${formatNumber(stats.min, 1)}${kpi.unit}`
+                                                : '—'}
+                                            </td>
+                                            <td className="py-1.5 px-1.5 border-l border-slate-200 text-emerald-800 bg-emerald-50/25 whitespace-nowrap">
+                                              {stats.max !== null
+                                                ? `${formatNumber(stats.max, 1)}${kpi.unit}`
+                                                : '—'}
+                                            </td>
+                                            <td className="py-1.5 px-1.5 font-bold text-slate-900 bg-slate-50 whitespace-nowrap">
+                                              {stats.average !== null
+                                                ? `${formatNumber(stats.average, 1)}${kpi.unit}`
+                                                : '—'}
+                                            </td>
+                                          </tr>
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  ))}
                               </>
                             )}
                           </article>
@@ -1423,6 +1356,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({
             ))}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

@@ -50,16 +50,27 @@
       border-color 220ms ease-out;
   }
 
-  .clinical-card-interactive:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 10px 22px -8px rgba(15, 23, 42, 0.09);
-    border-color: #cbd5e1;
+  @media (hover: hover) and (pointer: fine) {
+    .clinical-card-interactive:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 22px -8px rgba(15, 23, 42, 0.09);
+      border-color: #cbd5e1;
+    }
   }
 
   .clinical-header-glass {
-    background-color: rgba(255, 255, 255, 0.85);
+    background-color: rgba(255, 255, 255, 0.9);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 
   /* =========================================================
@@ -67,59 +78,63 @@
      ========================================================= */
   button:not(:disabled) {
     position: relative;
-    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow 220ms ease-out,
-      background-color 200ms ease-out,
-      border-color 200ms ease-out,
-      color 200ms ease-out;
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms ease-out,
+      background-color 180ms ease-out,
+      border-color 180ms ease-out,
+      color 180ms ease-out;
     will-change: transform;
   }
 
-  button:not(:disabled):hover {
-    transform: translateY(-2px);
+  @media (hover: hover) and (pointer: fine) {
+    button:not(:disabled):hover {
+      transform: translateY(-1.5px);
+    }
+
+    /* Primary solid buttons get an elevated teal glow on hover */
+    button[class*='bg-[#0D9488]']:not(:disabled):hover {
+      box-shadow: 0 8px 18px -6px rgba(13, 148, 136, 0.45);
+    }
   }
 
   button:not(:disabled):active {
-    transform: translateY(0) scale(0.96);
-    transition-duration: 110ms;
-  }
-
-  /* Primary solid buttons get an elevated teal glow on hover */
-  button[class*='bg-[#0D9488]']:not(:disabled):hover {
-    box-shadow: 0 8px 18px -6px rgba(13, 148, 136, 0.45);
+    transform: translateY(0) scale(0.97);
+    transition-duration: 100ms;
   }
 
   /* =========================================================
      UNIVERSAL ANIMATED ICONS (All Lucide & UI SVG icons)
      ========================================================= */
   svg.lucide {
-    transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1),
-      color 220ms ease-out,
-      opacity 220ms ease-out;
+    transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      color 200ms ease-out,
+      opacity 200ms ease-out;
     transform-origin: center;
   }
 
-  /* Icons inside any button spring, lift & tilt on hover */
-  button:not(:disabled):hover svg.lucide {
-    transform: translateY(-1.5px) scale(1.15) rotate(-6deg);
+  @media (hover: hover) and (pointer: fine) {
+    /* Icons inside any button spring, lift & tilt on hover */
+    button:not(:disabled):hover svg.lucide {
+      transform: translateY(-1.5px) scale(1.12) rotate(-5deg);
+    }
+
+    /* Icons inside Bento cards bounce when hovering the card */
+    .clinical-card:hover .card-icon-badge svg.lucide {
+      transform: scale(1.14) rotate(-6deg);
+    }
+
+    .clinical-card:hover .card-icon-badge {
+      transform: translateY(-2px) scale(1.05);
+    }
   }
 
   button:not(:disabled):active svg.lucide {
-    transform: scale(0.9) rotate(0deg);
-  }
-
-  /* Icons inside Bento cards bounce when hovering the card */
-  .clinical-card:hover .card-icon-badge svg.lucide {
-    transform: scale(1.16) rotate(-8deg);
+    transform: scale(0.92) rotate(0deg);
   }
 
   .card-icon-badge {
-    transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1),
-      box-shadow 240ms ease-out;
-  }
-
-  .clinical-card:hover .card-icon-badge {
-    transform: translateY(-2px) scale(1.06);
+    transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 220ms ease-out;
   }
 
   /* Search icon reacts smoothly when typing/focusing search input */

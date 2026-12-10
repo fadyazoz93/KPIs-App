@@ -192,33 +192,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     );
   };
 
-  const applyPreset = (preset: 'last6' | 'last12' | 'q1' | 'q2' | 'q3' | 'q4') => {
+  const applyPreset = (preset: 'last6' | 'last12') => {
     const latest = parsePeriodKey(latestPeriod);
-    if (preset === 'last6') {
-      const endT = latest.year * 12 + (latest.month - 1);
-      const startT = endT - 5;
-      const sp = formatPeriodKey(Math.floor(startT / 12), (startT % 12) + 1);
-      setStartDate(periodStartDate(sp));
-      setEndDate(periodEndDate(latestPeriod));
-    } else if (preset === 'last12') {
-      const endT = latest.year * 12 + (latest.month - 1);
-      const startT = endT - 11;
-      const sp = formatPeriodKey(Math.floor(startT / 12), (startT % 12) + 1);
-      setStartDate(periodStartDate(sp));
-      setEndDate(periodEndDate(latestPeriod));
-    } else if (preset === 'q1') {
-      setStartDate(periodStartDate(formatPeriodKey(latest.year, 1)));
-      setEndDate(periodEndDate(formatPeriodKey(latest.year, 3)));
-    } else if (preset === 'q2') {
-      setStartDate(periodStartDate(formatPeriodKey(latest.year, 4)));
-      setEndDate(periodEndDate(formatPeriodKey(latest.year, 6)));
-    } else if (preset === 'q3') {
-      setStartDate(periodStartDate(formatPeriodKey(latest.year, 7)));
-      setEndDate(periodEndDate(formatPeriodKey(latest.year, 9)));
-    } else if (preset === 'q4') {
-      setStartDate(periodStartDate(formatPeriodKey(latest.year, 10)));
-      setEndDate(periodEndDate(formatPeriodKey(latest.year, 12)));
-    }
+    const monthsBack = preset === 'last6' ? 5 : 11;
+    const endT = latest.year * 12 + (latest.month - 1);
+    const startT = endT - monthsBack;
+    const sp = formatPeriodKey(Math.floor(startT / 12), (startT % 12) + 1);
+    setStartDate(periodStartDate(sp));
+    setEndDate(periodEndDate(latestPeriod));
   };
 
   const renderDateInput = (
@@ -226,9 +207,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     onChange: (val: string) => void,
     label: string
   ) => (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
       <span className="text-xs font-semibold text-slate-600 whitespace-nowrap flex items-center gap-1">
-        <Calendar className="w-3.5 h-3.5 text-[#0D9488]" />
+        <Calendar className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
         <span>{label}:</span>
       </span>
       <input
@@ -238,7 +219,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         onChange={(e) => {
           if (e.target.value) onChange(e.target.value);
         }}
-        className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-num font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
+        className="w-full sm:w-auto min-h-[42px] sm:min-h-[36px] bg-white border border-slate-200 rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-num font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
       />
     </div>
   );
@@ -262,14 +243,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-1">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            التقارير والمقارنة والطباعة
+            التقارير والطباعة
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            تحليل تطور مؤشرات الأداء ومقارنة الفترات، ومعاينة وطباعة التقارير الرسمية من صفحة واحدة
+            تحليل تطور مؤشرات الأداء ومقارنة الفترات وإعداد التقارير الرسمية للطباعة
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        {analysisMode === 'trend' && (
           <button
             type="button"
             onClick={() =>
@@ -280,50 +261,39 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 `kpi-report-${startDate}-to-${endDate}.csv`
               )
             }
-            className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors whitespace-nowrap shadow-2xs"
+            className="touch-target inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors whitespace-nowrap shadow-2xs self-start sm:self-auto"
           >
             <Download className="w-4 h-4" />
             <span>تصدير CSV</span>
           </button>
-
-          {analysisMode !== 'print' && (
-            <button
-              type="button"
-              onClick={handleOpenPrintTab}
-              className="touch-target flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#0D9488] rounded-xl hover:bg-[#0F766E] transition-colors whitespace-nowrap shrink-0 shadow-2xs"
-            >
-              <Printer className="w-4 h-4" />
-              <span>معاينة وطباعة التقرير</span>
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {/* Unified 3-Mode Workspace Switcher (Hidden in Print) */}
-      <div className="no-print clinical-card p-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="no-print clinical-card p-2 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
         <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setAnalysisMode('trend')}
-            className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-4 py-2 min-h-[48px] sm:min-h-[38px] text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
               analysisMode === 'trend'
                 ? 'bg-white text-[#0D9488] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <LineChart className="w-3.5 h-3.5 shrink-0" />
+            <LineChart className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
             <span>التقارير البيانية</span>
           </button>
           <button
             type="button"
             onClick={() => setAnalysisMode('compare_periods')}
-            className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-4 py-2 min-h-[48px] sm:min-h-[38px] text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
               analysisMode === 'compare_periods'
                 ? 'bg-white text-[#0D9488] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <GitCompare className="w-3.5 h-3.5 shrink-0" />
+            <GitCompare className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
             <span>مقارنة فترتين</span>
           </button>
           <button
@@ -331,24 +301,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             onClick={() => {
               if (analysisMode !== 'print') handleOpenPrintTab();
             }}
-            className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-4 py-2 min-h-[48px] sm:min-h-[38px] text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
               analysisMode === 'print'
                 ? 'bg-[#0D9488] text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Printer className="w-3.5 h-3.5 shrink-0" />
+            <Printer className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
             <span>الطباعة والمعاينة</span>
           </button>
         </div>
 
         {analysisMode === 'trend' && (
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto sm:justify-end">
+            <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
               <button
                 type="button"
                 onClick={() => setTrendDisplayMode('individual')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   trendDisplayMode === 'individual'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -359,7 +329,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTrendDisplayMode('combined')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   trendDisplayMode === 'combined'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -369,27 +339,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              {(['line', 'bar', 'area'] as ChartVisualType[]).map((type) => {
-                const disabled = trendDisplayMode === 'combined' && type === 'area';
-                if (disabled) return null;
-                const label =
-                  type === 'line' ? 'خطي' : type === 'bar' ? 'أعمدة' : 'مساحي';
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => setChartType(type)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      chartType === type
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
+            <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              {(
+                [
+                  ['line', 'خطي'],
+                  ['bar', 'أعمدة'],
+                ] as [ChartVisualType, string][]
+              ).map(([type, label]) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setChartType(type)}
+                  className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    chartType === type
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -407,34 +376,28 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       ) : (
         <>
           {/* Analysis Controls Bar */}
-          <div className="no-print clinical-card p-5 space-y-5">
-
+          <div className="no-print clinical-card p-4 sm:p-5 space-y-4 sm:space-y-5">
 
         {/* Period Selectors (Exact Day Date Pickers) */}
         {analysisMode === 'trend' ? (
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-4 w-full sm:w-auto">
               {renderDateInput(startDate, setStartDate, 'من تاريخ')}
               {renderDateInput(endDate, setEndDate, 'إلى تاريخ')}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-slate-500 ml-1">اختيار سريع:</span>
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
               {(
                 [
                   ['last6', 'آخر 6 أشهر'],
                   ['last12', 'آخر 12 شهراً'],
-                  ['q1', 'الربع 1'],
-                  ['q2', 'الربع 2'],
-                  ['q3', 'الربع 3'],
-                  ['q4', 'الربع 4'],
                 ] as const
               ).map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
                   onClick={() => applyPreset(key)}
-                  className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                  className="min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap text-center"
                 >
                   {label}
                 </button>
@@ -442,12 +405,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
             <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5">
               <div className="text-xs font-bold text-slate-800">
                 الفترة الأولى (المرجعية)
               </div>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3">
                 {renderDateInput(periodAStartDate, setPeriodAStartDate, 'من تاريخ')}
                 {renderDateInput(periodAEndDate, setPeriodAEndDate, 'إلى تاريخ')}
               </div>
@@ -457,7 +420,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               <div className="text-xs font-bold text-teal-900">
                 الفترة الثانية (المقارنة)
               </div>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3">
                 {renderDateInput(periodBStartDate, setPeriodBStartDate, 'من تاريخ')}
                 {renderDateInput(periodBEndDate, setPeriodBEndDate, 'إلى تاريخ')}
               </div>
@@ -517,10 +480,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
       {/* Main Chart Output */}
       {analysisMode === 'trend' && trendDisplayMode === 'combined' && (
-        <div className="clinical-card p-6 space-y-4">
+        <div className="clinical-card p-4 sm:p-6 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900">
                 المقارنة البيانية المجمعة للمؤشرات
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -551,25 +514,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             return (
               <div
                 key={kpi.id}
-                className="clinical-card p-5 flex flex-col justify-between space-y-4"
+                className="clinical-card p-4 sm:p-5 flex flex-col justify-between space-y-4"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                       <span className="font-mono font-semibold text-teal-800">
                         {kpi.policyCode}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{kpi.department}</span>
                     </div>
-                    <h3 className="text-base font-semibold text-slate-900 mt-1">
+                    <h3 className="text-sm sm:text-base font-semibold text-slate-900 mt-1 leading-snug">
                       {kpi.name}
                     </h3>
                   </div>
 
                   {stats.change !== null && (
                     <div
-                      className={`inline-flex items-center gap-0.5 text-xs font-mono font-semibold tabular-nums whitespace-nowrap ${
+                      className={`inline-flex items-center gap-0.5 text-xs font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 ${
                         isImproving ? 'text-emerald-700' : 'text-rose-700'
                       }`}
                     >
@@ -598,7 +561,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 />
 
                 {/* Key Period Stats Footer */}
-                <div className="grid grid-cols-4 gap-2 pt-3 border-t border-slate-100 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-2 pt-3 border-t border-slate-100 text-xs">
                   <div>
                     <div className="text-slate-500">المتوسط</div>
                     <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
@@ -637,7 +600,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {/* Period-over-Period Comparison Output */}
       {analysisMode === 'compare_periods' && (
         <div className="space-y-4">
-          <div className="clinical-card p-6 space-y-4">
+          <div className="clinical-card p-4 sm:p-6 space-y-4">
             <div className="flex items-center gap-2">
               <BarChart2 className="w-5 h-5 text-[#0D9488] animate-icon-float" />
               <div>
@@ -849,8 +812,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {/* Detailed Monthly Data Table (for Trend Mode) */}
       {analysisMode === 'trend' && (
         <div className="clinical-card overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-semibold text-slate-900">
+          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm sm:text-base font-semibold text-slate-900">
               جدول القيم الشهرية التفصيلي
             </h3>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
@@ -894,7 +857,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <table className="w-full text-xs text-right">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
-                  <th className="py-3 px-4 font-medium min-w-[200px] sticky right-0 bg-slate-50">
+                  <th className="py-3 px-3 sm:px-4 font-medium min-w-[135px] max-w-[165px] sm:min-w-[200px] sm:max-w-none sticky right-0 z-10 bg-slate-50 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                     المؤشر
                   </th>
                   {trendPeriods.map((p) => (
@@ -918,8 +881,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   const stats = computeKpiStats(kpi, trendPeriods, records);
                   return (
                     <tr key={kpi.id} className="hover:bg-slate-50/60">
-                      <td className="py-3 px-4 sticky right-0 bg-white">
-                        <div className="font-semibold text-slate-900">{kpi.name}</div>
+                      <td className="py-3 px-3 sm:px-4 sticky right-0 z-10 bg-white min-w-[135px] max-w-[165px] sm:min-w-[200px] sm:max-w-none shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
+                        <div className="font-semibold text-slate-900 line-clamp-2 sm:line-clamp-none">
+                          {kpi.name}
+                        </div>
                         <div className="font-mono text-[11px] text-slate-500">{kpi.policyCode}</div>
                       </td>
                       {trendPeriods.map((p) => {
@@ -952,7 +917,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   );
                 })}
                 <tr className="border-t-2 border-teal-200/80 bg-teal-50/70">
-                  <td className="py-3 px-4 sticky right-0 bg-teal-50 font-bold text-teal-950">
+                  <td className="py-3 px-3 sm:px-4 sticky right-0 z-10 bg-teal-50 font-bold text-teal-950 shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.08)]">
                     متوسط الأداء العام للمؤشرات
                   </td>
                   {trendPeriods.map((p) => {

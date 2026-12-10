@@ -230,9 +230,9 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
       </div>
 
       {/* Month & Year Picker + 12-Month Status Bar */}
-      <div className="clinical-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
+      <div className="clinical-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
             <div>
               <label
                 htmlFor="entry-year"
@@ -244,7 +244,7 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                 id="entry-year"
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
-                className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm font-num font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-base sm:text-sm font-num font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
               >
                 {years.map((y) => (
                   <option key={y} value={y}>
@@ -265,7 +265,7 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                 id="entry-month"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488] min-w-[140px]"
+                className="w-full sm:w-auto sm:min-w-[150px] min-h-[44px] sm:min-h-[40px] bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-base sm:text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
               >
                 {ARABIC_MONTHS.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -277,7 +277,7 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
           </div>
 
           {/* Completion Summary */}
-          <div className="flex items-center gap-4 min-w-[230px]">
+          <div className="flex items-center gap-4 w-full sm:w-auto sm:min-w-[230px]">
             <div className="flex-1">
               <div className="flex items-center justify-between text-xs mb-1.5">
                 <span className="text-slate-600 font-semibold">اكتمال إدخال الشهر</span>
@@ -297,12 +297,14 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
           </div>
         </div>
 
-        {/* Clickable 12-Month Grid for Selected Year */}
+        {/* Clickable 12-Month Strip (Swipeable on Mobile, 6/12 Grid on Tablet/Desktop) */}
         <div className="pt-3 border-t border-slate-100">
           <div className="text-xs text-slate-500 mb-2.5">
-            الأشهر المسجلة لعام <span className="font-num font-bold text-slate-700">{selectedYear}</span> (اضغط على أي شهر للانتقال السريع):
+            الأشهر المسجلة لعام <span className="font-num font-bold text-slate-700">{selectedYear}</span>{' '}
+            <span className="hidden sm:inline">(اضغط على أي شهر للانتقال السريع):</span>
+            <span className="sm:hidden">(اسحب لاختيار الشهر):</span>
           </div>
-          <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-12 gap-2">
+          <div className="flex overflow-x-auto no-scrollbar snap-x gap-2 pb-1 sm:grid sm:grid-cols-6 lg:grid-cols-12 sm:overflow-visible sm:pb-0">
             {ARABIC_MONTHS.map((m) => {
               const pKey = formatPeriodKey(selectedYear, m.value);
               const savedCount = Object.keys(records[pKey] || {}).filter((id) =>
@@ -316,7 +318,7 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                   key={m.value}
                   type="button"
                   onClick={() => setSelectedMonth(m.value)}
-                  className={`px-2 py-2 rounded-xl text-center border transition-all duration-250 ease-out ${
+                  className={`min-w-[74px] sm:min-w-0 shrink-0 snap-start px-2.5 sm:px-2 py-2.5 sm:py-2 rounded-xl text-center border transition-all duration-200 ease-out ${
                     isSelected
                       ? 'bg-[#0D9488] text-white border-[#0D9488] shadow-xs'
                       : savedCount > 0
@@ -350,23 +352,23 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
 
       {/* Filter Toolbar + KPI Entry List */}
       <div className="clinical-card overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div className="search-field-group relative flex-1 min-w-[220px] max-w-sm">
+        <div className="p-3.5 sm:p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+          <div className="search-field-group relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
             <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="تصفية المؤشرات..."
-              className="w-full pr-10 pl-4 py-2 text-sm bg-[#F1F5F9] border border-transparent rounded-full focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488] transition-all"
+              className="w-full pr-10 pl-4 py-2.5 sm:py-2 text-base sm:text-sm bg-[#F1F5F9] border border-transparent rounded-full focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488] transition-all"
             />
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-xl overflow-x-auto no-scrollbar max-w-full">
             <button
               type="button"
               onClick={() => setDepartmentFilter('all')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 departmentFilter === 'all'
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -379,7 +381,7 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                 key={dept}
                 type="button"
                 onClick={() => setDepartmentFilter(dept)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   departmentFilter === dept
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -417,8 +419,8 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
               const receivedSource = savedRec?.sourceApp || kpi.sourceAppName;
 
               return (
-                <div key={kpi.id} className="p-5 hover:bg-slate-50/50 transition-colors">
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                <div key={kpi.id} className="p-4 sm:p-5 hover:bg-slate-50/50 transition-colors">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 items-start">
                     {/* KPI Info Column */}
                     <div className="lg:col-span-5 space-y-1.5">
                       <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -579,7 +581,7 @@ export const DataEntryView: React.FC<DataEntryViewProps> = ({
                         value={row.note}
                         onChange={(e) => updateRow(kpi.id, { note: e.target.value })}
                         placeholder="أضف ملاحظة توضيحية أو سبب الانحراف إن وجد..."
-                        className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
+                        className="w-full px-3.5 py-2.5 text-base sm:text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
                       />
                     </div>
                   </div>

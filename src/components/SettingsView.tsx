@@ -305,10 +305,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Add / Edit KPI Form Panel */}
       {isFormOpen && (
-        <div className="clinical-card p-6 border-[#0D9488]/30">
-          <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-200">
+        <div className="clinical-card p-4 sm:p-6 border-[#0D9488]/30">
+          <div className="flex items-start sm:items-center justify-between gap-2 pb-4 mb-5 border-b border-slate-200">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900">
+              <h2 className="text-base sm:text-lg font-semibold text-slate-900">
                 {editingId ? 'تعديل بيانات المؤشر' : 'إدراج مؤشر أداء جديد'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -457,18 +457,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start sm:self-auto">
+                <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
                   {(
                     [
                       ['manual', 'إدخال يدوي'],
-                      ['auto_push', 'استقبال تلقائي من تطبيق آخر'],
+                      ['auto_push', 'استقبال تلقائي'],
                     ] as const
                   ).map(([mode, label]) => (
                     <button
                       key={mode}
                       type="button"
                       onClick={() => setForm({ ...form, receiveMode: mode })}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         (form.receiveMode || 'manual') === mode
                           ? 'bg-white text-[#0D9488] shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -568,17 +568,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 sm:gap-3 pt-3 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setIsFormOpen(false)}
-                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
+                className="touch-target w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 transition-colors"
               >
                 إلغاء
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 text-sm font-semibold text-white bg-[#0D9488] rounded-xl hover:bg-[#0F766E] transition-colors"
+                className="touch-target w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm font-semibold text-white bg-[#0D9488] rounded-xl hover:bg-[#0F766E] transition-colors"
               >
                 {editingId ? 'حفظ التعديلات' : 'إضافة المؤشر'}
               </button>
@@ -589,15 +589,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Search & Filter Toolbar */}
       <div className="clinical-card overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div className="search-field-group relative flex-1 min-w-[240px] max-w-md">
+        <div className="p-3.5 sm:p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="search-field-group relative w-full sm:flex-1 sm:min-w-[240px] sm:max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="بحث باسم المؤشر، كود السياسة، أو المعادلة..."
-              className="w-full pr-10 pl-4 py-2 text-sm bg-[#F1F5F9] border border-transparent rounded-full focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488] transition-all"
+              className="w-full pr-10 pl-4 py-2.5 sm:py-2 text-base sm:text-sm bg-[#F1F5F9] border border-transparent rounded-full focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488] transition-all"
             />
           </div>
         </div>
@@ -647,9 +647,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {kpi.formula}
                   </div>
 
-                  <div className="pt-1 flex items-center gap-2">
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
                     {confirmDeleteId === kpi.id ? (
-                      <div className="flex-1 flex items-center justify-between gap-2 bg-[#FEE2E2] rounded-xl px-3 py-2">
+                      <div className="flex-1 flex flex-wrap items-center justify-between gap-2 bg-[#FEE2E2] rounded-xl px-3 py-2">
                         <span className="text-xs font-semibold text-[#DC2626]">تأكيد حذف المؤشر؟</span>
                         <div className="flex items-center gap-2">
                           <button
@@ -827,11 +827,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* External Push Ingest Endpoint Card */}
-      <div className="clinical-card p-6 space-y-5">
+      <div className="clinical-card p-4 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
           <div>
-            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Send className="w-4 h-4 text-[#0D9488]" />
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+              <Send className="w-4 h-4 text-[#0D9488] shrink-0" />
               <span>روابط الاستقبال المستقلة لكل مؤشر (منع التداخل بين المؤشرات)</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
@@ -856,7 +856,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     <div className="min-w-0 lg:w-64 shrink-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[11px] font-bold text-[#0D9488]">
+                        <span className="font-mono text-[11px] font-bold text-[#0D9488] shrink-0">
                           {kpi.policyCode}
                         </span>
                         <span className="text-xs font-semibold text-slate-900 truncate">
@@ -870,7 +870,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex-1 min-w-0 flex items-center gap-2 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+                    <div className="flex-1 min-w-0 flex items-center gap-2 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-2 sm:py-1.5 overflow-hidden">
                       <span className="text-[10px] font-bold text-[#0D9488] shrink-0">POST</span>
                       <code
                         dir="ltr"
@@ -891,7 +891,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             `تم نسخ رابط الاستقبال الخاص بمؤشر "${kpi.name}".`
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 rounded-lg transition-colors whitespace-nowrap"
+                        className="w-full lg:w-auto min-h-[40px] lg:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0284C7] hover:bg-sky-700 rounded-lg transition-colors whitespace-nowrap"
                       >
                         {copiedKey === `card-url-${kpi.id}` ? (
                           <Check className="w-3.5 h-3.5" />
@@ -909,20 +909,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto no-scrollbar max-w-full">
               {(
                 [
-                  ['single', 'صيغة JSON لرابط مؤشر خاص'],
-                  ['fetch', 'كود الإرسال (JavaScript)'],
-                  ['batch', 'الرابط العام (اختياري)'],
+                  ['single', 'صيغة JSON للمؤشر'],
+                  ['fetch', 'كود الإرسال (JS)'],
+                  ['batch', 'الرابط العام'],
                 ] as const
               ).map(([tab, label]) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setIngestSnippetTab(tab)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     ingestSnippetTab === tab
                       ? 'bg-white text-[#0D9488] shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1025,7 +1025,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 md:gap-4">
         <form
           onSubmit={handleSaveOrganization}
-          className="lg:col-span-7 clinical-card p-6 space-y-5"
+          className="lg:col-span-7 clinical-card p-4 sm:p-6 space-y-5"
         >
           <div className="pb-3 border-b border-slate-100">
             <h2 className="text-base font-bold text-slate-900">
@@ -1187,7 +1187,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </form>
 
-        <div className="lg:col-span-5 clinical-card p-6 flex flex-col justify-between space-y-5">
+        <div className="lg:col-span-5 clinical-card p-4 sm:p-6 flex flex-col justify-between space-y-5">
           <div className="space-y-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
@@ -1214,11 +1214,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
 
               {confirmTursoRestore ? (
-                <div className="flex items-center justify-between gap-2 bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-sky-50 border border-sky-200 rounded-xl px-3 py-2.5">
                   <span className="text-xs font-medium text-sky-900">
                     استبدال البيانات الحالية بالمحفوظة في Turso؟
                   </span>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center justify-end gap-2 shrink-0">
                     <button
                       type="button"
                       disabled={tursoBusy}
@@ -1226,14 +1226,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         setConfirmTursoRestore(false);
                         void onRestoreFromTurso();
                       }}
-                      className="px-2.5 py-1 text-xs font-semibold bg-[#0284C7] text-white rounded-lg hover:bg-sky-700"
+                      className="px-3 py-1.5 text-xs font-semibold bg-[#0284C7] text-white rounded-lg hover:bg-sky-700"
                     >
                       تأكيد
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmTursoRestore(false)}
-                      className="text-xs text-slate-600 hover:text-slate-900"
+                      className="px-2 py-1.5 text-xs text-slate-600 hover:text-slate-900"
                     >
                       إلغاء
                     </button>
@@ -1252,11 +1252,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
 
               {confirmTursoDelete ? (
-                <div className="flex items-center justify-between gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2.5">
                   <span className="text-xs font-medium text-rose-800">
                     حذف جميع البيانات من قاعدة بيانات Turso؟
                   </span>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center justify-end gap-2 shrink-0">
                     <button
                       type="button"
                       disabled={tursoBusy}
@@ -1264,14 +1264,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         setConfirmTursoDelete(false);
                         void onDeleteFromTurso();
                       }}
-                      className="px-2.5 py-1 text-xs font-semibold bg-rose-600 text-white rounded-lg hover:bg-rose-700"
+                      className="px-3 py-1.5 text-xs font-semibold bg-rose-600 text-white rounded-lg hover:bg-rose-700"
                     >
                       تأكيد الحذف
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmTursoDelete(false)}
-                      className="text-xs text-slate-600 hover:text-slate-900"
+                      className="px-2 py-1.5 text-xs text-slate-600 hover:text-slate-900"
                     >
                       إلغاء
                     </button>

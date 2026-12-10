@@ -459,9 +459,9 @@ export default function App() {
   };
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#F8FAFC] text-slate-900 flex print:block print:min-h-0 print:bg-white">
+    <div dir="rtl" className="min-h-screen bg-[#F8FAFC] text-slate-900 flex overflow-x-clip print:block print:min-h-0 print:bg-white print:overflow-visible">
       {/* Desktop Sidebar (Right in RTL) */}
-      <aside className="no-print print:hidden hidden lg:flex lg:flex-col w-64 shrink-0 bg-white border-l border-slate-200 sticky top-0 h-screen">
+      <aside className="no-print print:hidden hidden lg:flex lg:flex-col w-64 xl:w-[272px] shrink-0 bg-white border-l border-slate-200 sticky top-0 h-screen">
         <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200">
           <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-teal-50 text-[#0D9488] shrink-0">
             <Activity className="w-5 h-5 animate-icon-heartbeat" />
@@ -471,7 +471,7 @@ export default function App() {
           </span>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1.5" aria-label="التنقل الرئيسي">
+        <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto" aria-label="التنقل الرئيسي">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -481,7 +481,7 @@ export default function App() {
                 type="button"
                 data-active={isActive ? 'true' : 'false'}
                 onClick={() => handleTabSelect(item.id)}
-                className={`nav-item-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-250 ease-out whitespace-nowrap ${
+                className={`nav-item-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ease-out whitespace-nowrap ${
                   isActive
                     ? 'bg-teal-50/90 text-[#0D9488] font-semibold'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -511,32 +511,32 @@ export default function App() {
 
       {/* Main Content Viewport */}
       <div className="flex-1 flex flex-col min-w-0 print:block">
-        {/* Sticky Clinical Glass Top Bar (Compact 56px mobile, 64px desktop) */}
-        <header className="no-print clinical-header-glass h-14 lg:h-16 border-b border-slate-200/80 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+        {/* Sticky Clinical Glass Top Bar (Compact 52px mobile, 64px desktop) */}
+        <header className="no-print clinical-header-glass h-[52px] lg:h-16 border-b border-slate-200/80 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
               aria-label="فتح القائمة الجانبية"
               aria-expanded={mobileDrawerOpen}
-              className="lg:hidden touch-target inline-flex items-center justify-center rounded-xl text-slate-700 hover:text-[#0D9488] hover:bg-teal-50/70 transition-colors shrink-0"
+              className="hidden sm:inline-flex lg:hidden touch-target items-center justify-center rounded-xl text-slate-700 hover:text-[#0D9488] hover:bg-teal-50/70 transition-colors shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
             <span className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-xl bg-teal-50 text-[#0D9488] shrink-0">
               <Activity className="w-4 h-4 animate-icon-heartbeat" />
             </span>
-            <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
-              <span className="hidden sm:inline">ميزان الأداء</span>
+            <div className="flex items-center gap-2 text-sm text-slate-500 min-w-0">
+              <span className="hidden sm:inline whitespace-nowrap">ميزان الأداء</span>
               <span className="hidden sm:inline text-slate-300">/</span>
-              <span className="font-bold text-slate-900 truncate">
+              <span className="font-bold text-slate-900 truncate text-sm sm:text-sm">
                 {activeNavObj.label}
               </span>
             </div>
           </div>
 
           {/* Desktop Rounded Pill Global Search Bar */}
-          <div ref={searchBoxRef} className="search-field-group hidden md:block relative flex-1 max-w-sm">
+          <div ref={searchBoxRef} className="search-field-group hidden md:block relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -547,7 +547,7 @@ export default function App() {
                 setSearchFocused(true);
               }}
               placeholder="بحث سريع عن مؤشر أو كود سياسة..."
-              className="w-full pr-10 pl-4 py-2 text-xs bg-[#F1F5F9] border border-transparent rounded-full text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#0D9488]/15 transition-all duration-250 ease-out"
+              className="w-full pr-10 pl-4 py-2 text-xs bg-[#F1F5F9] border border-transparent rounded-full text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#0D9488]/15 transition-all duration-200 ease-out"
             />
 
             {searchFocused && globalQuery.trim().length > 0 && (
@@ -602,11 +602,11 @@ export default function App() {
               {mobileSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
             </button>
 
-            {!(activeTab === 'reports' && reportsMode === 'print') && (
+            {activeTab !== 'reports' && (
               <button
                 type="button"
                 onClick={handleOpenPrintWorkspace}
-                className="nav-item-btn inline-flex items-center justify-center gap-2 px-3 sm:px-4 h-10 sm:h-9 text-xs font-semibold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-full transition-all duration-250 ease-out whitespace-nowrap shrink-0 shadow-xs"
+                className="nav-item-btn inline-flex items-center justify-center gap-2 px-3 sm:px-4 min-h-[40px] sm:min-h-[36px] text-xs font-semibold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-full transition-all duration-200 ease-out whitespace-nowrap shrink-0 shadow-xs"
                 aria-label="طباعة تقرير"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -618,7 +618,7 @@ export default function App() {
 
         {/* Mobile Expandable Search Panel */}
         {mobileSearchOpen && (
-          <div className="no-print md:hidden bg-white border-b border-slate-200 px-3 py-3 space-y-2.5 sticky top-14 z-20 shadow-sm">
+          <div className="no-print md:hidden bg-white border-b border-slate-200 px-3 py-3 space-y-2.5 sticky top-[52px] z-20 shadow-sm">
             <div className="search-field-group relative">
               <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -627,7 +627,7 @@ export default function App() {
                 value={globalQuery}
                 onChange={(e) => setGlobalQuery(e.target.value)}
                 placeholder="ابحث باسم المؤشر أو كود السياسة..."
-                className="w-full pr-10 pl-4 py-2.5 text-sm bg-[#F1F5F9] border border-transparent rounded-full text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0D9488] focus:outline-none"
+                className="w-full pr-10 pl-4 py-2.5 text-base sm:text-sm bg-[#F1F5F9] border border-transparent rounded-full text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0D9488] focus:outline-none"
               />
             </div>
 
@@ -668,7 +668,7 @@ export default function App() {
         )}
 
         {/* Active View Workspace */}
-        <main className="flex-1 p-3 sm:p-6 lg:p-8 pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:max-w-none">
+        <main className="flex-1 px-3 py-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:pb-0 print:max-w-none">
           {activeTab === 'dashboard' && (
             <DashboardView
               kpis={kpis}
@@ -725,7 +725,44 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Slide-Over Side Navigation Drawer (RTL Right Edge, Hidden on Desktop & Print) */}
+      {/* Mobile Fixed Bottom Navigation Bar (Thumb Zone, Hidden on Desktop & Print) */}
+      <nav
+        aria-label="التنقل السريع للهاتف"
+        className="no-print print:hidden lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)] pb-safe"
+      >
+        <div className="grid grid-cols-4 h-[60px] max-w-lg mx-auto px-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-active={isActive ? 'true' : 'false'}
+                onClick={() => handleTabSelect(item.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+                  isActive
+                    ? 'text-[#0D9488] font-bold'
+                    : 'text-slate-500 hover:text-slate-800 font-medium'
+                }`}
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 w-8 h-0.5 rounded-full bg-[#0D9488]"
+                  />
+                )}
+                <Icon className={`w-5 h-5 ${isActive ? 'text-[#0D9488]' : 'text-slate-400'}`} />
+                <span className="text-[11px] leading-tight whitespace-nowrap">
+                  {item.shortLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Tablet Slide-Over Side Navigation Drawer (sm..md, Hidden on Desktop & Print) */}
       <div
         className={`no-print lg:hidden fixed inset-0 z-50 transition-opacity duration-250 ${
           mobileDrawerOpen
@@ -778,7 +815,7 @@ export default function App() {
                   type="button"
                   data-active={isActive ? 'true' : 'false'}
                   onClick={() => handleTabSelect(item.id)}
-                  className={`nav-item-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-all duration-250 ease-out whitespace-nowrap ${
+                  className={`nav-item-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-all duration-200 ease-out whitespace-nowrap ${
                     isActive
                       ? 'bg-teal-50/90 text-[#0D9488] font-semibold'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -807,11 +844,11 @@ export default function App() {
         </aside>
       </div>
 
-      {/* Inline Toast Feedback */}
+      {/* Inline Toast Feedback (Positioned cleanly above mobile bottom bar) */}
       {toast && (
         <div
           role="status"
-          className={`no-print fixed bottom-5 left-3 right-3 sm:right-auto sm:left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-lg text-sm font-medium border ${
+          className={`no-print fixed bottom-[76px] lg:bottom-5 left-3 right-3 sm:right-auto sm:left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-lg text-sm font-medium border ${
             toast.tone === 'error'
               ? 'bg-[#FEE2E2] text-[#DC2626] border-rose-200'
               : 'bg-slate-900 text-white border-slate-800'
